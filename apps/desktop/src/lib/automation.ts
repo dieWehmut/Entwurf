@@ -20,7 +20,7 @@ const reasonLabels: Record<string, string> = {
   background_work_unavailable: "无法启用浏览器后台运行，尚未发送提示。请检查浏览器和扩展后重新连接。",
   background_work_active: "此网页已有后台任务，请先处理原运行。",
   content_timeout: "ChatGPT 网页响应超时，请查看当前运行状态。不会自动重发提示。",
-  windows_locked: "连接程序报告旧版锁屏限制，请更新本机连接程序后重新连接。",
+  windows_locked: "Windows 当前处于锁屏状态，客户端界面暂不可读。请解锁后重新检查连接；不会自动提交。",
   chatgpt_not_found: "未找到 ChatGPT 客户端，请先打开并登录。",
   ambiguous_chatgpt_windows: "检测到多个可用客户端窗口，无法确定新任务的来源，请检查客户端窗口后刷新连接。",
   chatgpt_mode_required: "请在客户端切换到 ChatGPT 模式。",

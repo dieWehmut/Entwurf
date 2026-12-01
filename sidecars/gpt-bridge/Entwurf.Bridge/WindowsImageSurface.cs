@@ -495,6 +495,14 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
     static bool ImageHome(Frame frame) => !HasLogin(frame) && WritableEdit(frame) is { } edit && NativeImagePage.IsHome(frame.Nodes, edit.Id);
     static bool ChatGptProduct(Frame frame) => ImageHome(frame) || frame.Nodes.Any(x => x.Role == "Button" && x.Visible
         && x.Name is "切换模式，当前模式：ChatGPT" or "Switch mode, current mode: ChatGPT");
+    // A locked Windows desktop can leave the signed-in renderer's interactive labels
+    // unreadable. That is an environment condition, not a request to change product mode.
+    // Require a normal window tree that simply lacks every product marker; unreadable
+    // or incomplete trees retain the existing unavailable path.
+    internal static bool IsLockedOrUnlabeledProduct(Frame frame) =>
+        !HasLogin(frame) && GlobalImages(frame) is null
+        && !frame.Nodes.Any(x => x.Role == "Button" && x.Visible && x.Name is "切换模式，当前模式：ChatGPT" or "Switch mode, current mode: ChatGPT")
+        && WritableEdit(frame) is not null;
     static NativeImageNode? WritableEdit(Frame frame)
     {
         var candidates = frame.Nodes.Where(x => x.Role == "Edit" && x.Visible && x.Enabled
@@ -634,7 +642,8 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
     ImageSurfaceProbe ProbeTarget(NativeImageTarget target, CancellationToken cancellation)
     {
         var frame = Capture(target, cancellation);
-        if (!ChatGptProduct(frame) || GlobalImages(frame) is null) return new(false, "chatgpt_mode_required");
+        if (!ChatGptProduct(frame) || GlobalImages(frame) is null)
+            return new(false, IsLockedOrUnlabeledProduct(frame) ? "windows_locked" : "chatgpt_mode_required");
         return IsIconic(target.Handle) ? new(false, "image_surface_unavailable") : new(true, "ready");
     }
 
