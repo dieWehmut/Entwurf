@@ -1320,6 +1320,35 @@ requested. All private probe, helper and failure evidence stays outside Git unde
 `artifacts/continuation-20261121` and the earlier native acceptance workspace.
 No new generation, original-image import or final reinstall gate is credited.
 
+## Updated Windows client and locked diagnostic — 2026-12-01
+
+Windows storage and interop recovered on December 1: C: had about 28.4 GB free
+and native PowerShell/dotnet access worked. The installed Entwurf executable was
+unchanged (`c443046d…`), and a normal launch recreated its localhost service and
+bridge. The ChatGPT client had updated from `26.1111.2228.0` to
+`26.1120.6357.0`. A fixed-identity read-only probe against the new process and
+window verified its package, non-minimized state, sole writable composer and a
+complete empty production-normalized composer tree. It dispatched no UI actions.
+
+The session was locked. The updated renderer exposed a readable control tree but
+not its Images, ChatGPT-mode, New Window, model or upload labels; the installed
+bridge therefore reported `chatgpt_mode_required`. Client package string
+inspection confirmed that Images navigation and the product-mode trigger remain
+defined. A single no-activate restore left foreground empty and did not make those
+labels readable. No generation, navigation, typing or mode change was performed.
+The sole saved coordinator/native run stayed paused with `submit_intent: false`,
+no surface binding and no image. Both existing projects remained openable.
+
+The bridge now distinguishes a normal unlabeled tree with one writable composer
+from an ordinary mode requirement, reporting `windows_locked` without enabling
+any action. Login, missing-composer, readable-mode and incomplete-tree cases keep
+their prior results. Four focused tests pass; the complete Windows .NET bridge
+suite passes 41 tests. TypeScript and 33 frontend tests also pass. PR #29 merged
+this scoped diagnostic and its Chinese explanation at `bdc0011`. The installed
+binary still contains the previous bridge, so the new report is not credited to
+the installed application. Real generation remains blocked until the Windows
+session is unlocked and its client surface is readable.
+
 ## Remaining release gates
 
 Historical checks on November 4–5 found a locked or disconnected session, and
