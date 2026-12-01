@@ -1416,3 +1416,49 @@ restoration/exit acceptance with a normal installed app left available remain
 required. Release and Pages checks must be refreshed after the remaining changes,
 including a deployed-site smoke test. Private source
 images, account information and generated acceptance images remain outside Git.
+
+## Unlocked revalidation and client-mode change — 2026-12-01
+
+The Windows session was unlocked at `07:14Z`: `OpenInputDesktop` opened the
+`Default` desktop, no `LogonUI` process remained and the foreground window was
+non-empty. Installed Entwurf (`c443046d…`, PID 18964) and its bridge child kept
+their identities, and the same ChatGPT package (`26.1120.6357.0`) exposed a
+complete, empty normalized composer.
+
+That unlocked renderer still lacked the Exact `图像`/`Images` navigation and the
+`切换模式，当前模式：ChatGPT` control. The merged locked diagnostic therefore
+misclassified an unlocked surface as `windows_locked`. PR #32 narrows the
+diagnosis: the bridge now calls `OpenInputDesktop` in the same read-only probe and
+reports a lock only when that call fails and the unlabeled shape matches.
+Unlocked surfaces, login surfaces and readable mode markers stay
+`chatgpt_mode_required`. The repair also made the locked-diagnostic tests compile;
+the retained "41 passed" figure had come from the older
+`C:\Users\han\project\Entwurf` checkout rather than this tree. The current
+checkout builds the Release bridge with no warnings and passes **493 of 495**
+tests (two skipped).
+
+`chatgpt.com` was unreachable during this check: the configured local proxy had
+no listener, HTTP proxy settings were disabled, and system DNS returned unrelated
+addresses for the domain. After the existing local proxy application was started,
+`https://chatgpt.com/` returned HTTP 200 through it, and the client was quit
+through `文件 → 退出 ChatGPT` and relaunched normally. The new process
+(PID 17772, one top-level window) renders a **ChatGPT Work** surface rather than
+the ChatGPT/Images product:
+
+- navigation `首页`, `定时任务`, `插件`, `探索`;
+- composer labelled `使用 ChatGPT Work` with `添加文件等内容`, `更改权限`,
+  `6.2 Sol 轻度` and a disabled `发送`;
+- mode control `切换模式，当前模式：ChatGPT 工作`;
+- a mode menu that lists only `ChatGPT 工作 创建、学习和探索` and
+  `Codex 构建、调试和发布`.
+
+One exact mode selection moved the client from `Codex` to `ChatGPT 工作`; one
+`新建窗口` invocation opened a second window that rendered the same Work home
+and was closed through its own `关闭` control; a profile-menu expansion and a
+`新聊天`/`探索` click changed no surface. No prompt was typed and no submission,
+import, acknowledgement or download occurred. The installed application still
+contains the November 13 bridge binary, so the corrected readiness report is not
+yet active in the installed build. The sole coordinator/native run
+`0f94ce1c…` remains paused with `submit_intent: false`, no surface binding and no
+image; Pages, local WebUI and desktop real-image acceptance, locked execution,
+the two reinstall cycles and the tray handoff remain outstanding.
