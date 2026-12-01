@@ -18,9 +18,9 @@ public sealed class NativeImageLockedDiagnosticTests
     }
 
     [Fact]
-    public void A_readable_but_unlabeled_window_is_reported_as_locked_not_as_a_mode_request()
+    public void A_readable_but_unlabeled_window_matches_the_lock_shape()
     {
-        Assert.True(WindowsImageSurface.IsLockedOrUnlabeledProduct(Frame(images: false, mode: false)));
+        Assert.True(WindowsImageSurface.IsLockedOrUnlabeledProduct(Frame(images: false, mode: false).Nodes, hasWritableComposer: true));
     }
 
     [Fact]
@@ -28,7 +28,7 @@ public sealed class NativeImageLockedDiagnosticTests
     {
         var nodes = new[] { new NativeImageNode("doc", null, "Document", ""), new NativeImageNode("root", "doc", "Group", "") };
         var frame = NativeImageFrame.Capture(nodes);
-        Assert.False(WindowsImageSurface.IsLockedOrUnlabeledProduct(frame));
+        Assert.False(WindowsImageSurface.IsLockedOrUnlabeledProduct(frame.Nodes, hasWritableComposer: false));
     }
 
     [Fact]
@@ -36,12 +36,38 @@ public sealed class NativeImageLockedDiagnosticTests
     {
         var frame = NativeImageFrame.Capture(Frame(images: false, mode: false).Nodes
             .Append(new NativeImageNode("login", "root", "Button", "登录")).ToArray());
-        Assert.False(WindowsImageSurface.IsLockedOrUnlabeledProduct(frame));
+        Assert.False(WindowsImageSurface.IsLockedOrUnlabeledProduct(frame.Nodes, hasWritableComposer: true));
     }
 
     [Fact]
     public void A_mode_marker_keeps_the_ordinary_missing_images_result()
     {
-        Assert.False(WindowsImageSurface.IsLockedOrUnlabeledProduct(Frame(images: false, mode: true)));
+        Assert.False(WindowsImageSurface.IsLockedOrUnlabeledProduct(Frame(images: false, mode: true).Nodes, hasWritableComposer: true));
+    }
+
+    [Fact]
+    public void An_unlocked_complete_but_unlabeled_surface_stays_a_mode_request()
+    {
+        Assert.Equal("chatgpt_mode_required", WindowsImageSurface.UnavailableReason(Frame(images: false, mode: false).Nodes, hasWritableComposer: true, inputDesktopReadable: true));
+    }
+
+    [Fact]
+    public void A_locked_desktop_with_the_same_unlabeled_surface_is_reported_as_locked()
+    {
+        Assert.Equal("windows_locked", WindowsImageSurface.UnavailableReason(Frame(images: false, mode: false).Nodes, hasWritableComposer: true, inputDesktopReadable: false));
+    }
+
+    [Fact]
+    public void A_locked_desktop_never_turns_a_login_surface_into_a_lock_report()
+    {
+        var frame = NativeImageFrame.Capture(Frame(images: false, mode: false).Nodes
+            .Append(new NativeImageNode("login", "root", "Button", "登录")).ToArray());
+        Assert.Equal("chatgpt_mode_required", WindowsImageSurface.UnavailableReason(frame.Nodes, hasWritableComposer: true, inputDesktopReadable: false));
+    }
+
+    [Fact]
+    public void A_locked_desktop_never_turns_a_readable_mode_marker_into_a_lock_report()
+    {
+        Assert.Equal("chatgpt_mode_required", WindowsImageSurface.UnavailableReason(Frame(images: false, mode: true).Nodes, hasWritableComposer: true, inputDesktopReadable: false));
     }
 }

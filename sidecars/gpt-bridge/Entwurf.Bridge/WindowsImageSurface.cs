@@ -47,6 +47,17 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
         }
     }), cancellation);
 
+    // OpenInputDesktop fails while the Winlogon secured desktop owns the input queue.
+    // The desktop name itself is not exported; only readability is returned.
+    internal static bool InputDesktopReadable()
+    {
+        const uint DesktopReadObjects = 0x0001;
+        var desktop = OpenInputDesktop(0, false, DesktopReadObjects);
+        if (desktop == 0) return false;
+        try { return true; }
+        finally { CloseDesktop(desktop); }
+    }
+
     internal static ImageSurfaceProbe ReadProbe(Func<ImageSurfaceProbe> read)
     {
         try { return read(); }
@@ -180,7 +191,7 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
                 if (remaining <= TimeSpan.Zero) break;
                 var frame = CaptureComplete(run.Target, cancellation, run, () => stableId = null,
                     remaining < TimeSpan.FromSeconds(3) ? remaining : TimeSpan.FromSeconds(3));
-                if (frame.DocumentId != run.DocumentId || HasLogin(frame)) throw new ImageAutomationException("conversation_changed");
+                if (frame.DocumentId != run.DocumentId || HasLogin(frame.Nodes)) throw new ImageAutomationException("conversation_changed");
                 var ownUser = NativeImageEvidence.FindUserTurnByHash(frame.Nodes, run.Before, run.PromptSha256, run.UserId, run.UserHeadingId);
                 if (ownUser is not null) { run.UserId = ownUser.TextId; run.UserHeadingId = ownUser.HeadingId; }
                 if (run.UserId is null && elapsed.Elapsed > TimeSpan.FromSeconds(20)) throw new ImageAutomationException("conversation_changed");
@@ -485,24 +496,31 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
         cancellation.ThrowIfCancellationRequested();
         pattern.Invoke();
     }
-    static NativeImageNode? GlobalImages(Frame frame)
+    static NativeImageNode? GlobalImages(IReadOnlyList<NativeImageNode> nodes)
     {
-        var matches = frame.Nodes.Where(x => x.Role == "Button" && x.Visible && x.Enabled && x.Name is "图像" or "Images").ToArray();
+        var matches = nodes.Where(x => x.Role == "Button" && x.Visible && x.Enabled && x.Name is "图像" or "Images").ToArray();
         return matches.Length == 1 ? matches[0] : null;
     }
-    static bool HasLogin(Frame frame) => frame.Nodes.Any(x => x.Role == "Button" && x.Visible && x.Name is "登录" or "注册" or "Log in" or "Sign up");
+    static bool HasLogin(IReadOnlyList<NativeImageNode> nodes) => nodes.Any(x => x.Role == "Button" && x.Visible && x.Name is "登录" or "注册" or "Log in" or "Sign up");
     static bool IsPreviewDialog(string name) => NativeImageEvidence.IsPreviewDialog(name);
-    static bool ImageHome(Frame frame) => !HasLogin(frame) && WritableEdit(frame) is { } edit && NativeImagePage.IsHome(frame.Nodes, edit.Id);
+    static bool ImageHome(Frame frame) => !HasLogin(frame.Nodes) && WritableEdit(frame) is { } edit && NativeImagePage.IsHome(frame.Nodes, edit.Id);
     static bool ChatGptProduct(Frame frame) => ImageHome(frame) || frame.Nodes.Any(x => x.Role == "Button" && x.Visible
         && x.Name is "切换模式，当前模式：ChatGPT" or "Switch mode, current mode: ChatGPT");
     // A locked Windows desktop can leave the signed-in renderer's interactive labels
-    // unreadable. That is an environment condition, not a request to change product mode.
-    // Require a normal window tree that simply lacks every product marker; unreadable
-    // or incomplete trees retain the existing unavailable path.
-    internal static bool IsLockedOrUnlabeledProduct(Frame frame) =>
-        !HasLogin(frame) && GlobalImages(frame) is null
-        && !frame.Nodes.Any(x => x.Role == "Button" && x.Visible && x.Name is "切换模式，当前模式：ChatGPT" or "Switch mode, current mode: ChatGPT")
-        && WritableEdit(frame) is not null;
+    // unreadable. This shape recognizes that renderer state: a normal window with one
+    // writable composer and no product marker. UnavailableReason additionally requires
+    // an unreadable input desktop before reporting a lock; login and readable-mode trees
+    // retain the ordinary mode requirement.
+    internal static bool IsLockedOrUnlabeledProduct(IReadOnlyList<NativeImageNode> nodes, bool hasWritableComposer) =>
+        !HasLogin(nodes) && GlobalImages(nodes) is null
+        && !nodes.Any(x => x.Role == "Button" && x.Visible && x.Name is "切换模式，当前模式：ChatGPT" or "Switch mode, current mode: ChatGPT")
+        && hasWritableComposer;
+    // An unlabeled product tree alone does not prove the desktop is locked: an updated
+    // client can render a complete, unlabeled non-image product while unlocked. Only a
+    // desktop that cannot be opened as the input desktop turns that shape into a
+    // lock-specific diagnosis; every other case keeps the ordinary mode requirement.
+    internal static string UnavailableReason(IReadOnlyList<NativeImageNode> nodes, bool hasWritableComposer, bool inputDesktopReadable) =>
+        !inputDesktopReadable && IsLockedOrUnlabeledProduct(nodes, hasWritableComposer) ? "windows_locked" : "chatgpt_mode_required";
     static NativeImageNode? WritableEdit(Frame frame)
     {
         var candidates = frame.Nodes.Where(x => x.Role == "Edit" && x.Visible && x.Enabled
@@ -521,7 +539,7 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
             // Never retry an action or reuse nodes from the incomplete traversal.
             var frame = CaptureOnce(target, cancellation, conversation);
             RequireWindow(target, cancellation);
-            if (conversation is not null && (frame.DocumentId != conversation.DocumentId || HasLogin(frame)))
+            if (conversation is not null && (frame.DocumentId != conversation.DocumentId || HasLogin(frame.Nodes)))
                 throw new ImageAutomationException("conversation_changed");
             return frame;
         }, cancellation, onDiscard, timeout);
@@ -642,8 +660,8 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
     ImageSurfaceProbe ProbeTarget(NativeImageTarget target, CancellationToken cancellation)
     {
         var frame = Capture(target, cancellation);
-        if (!ChatGptProduct(frame) || GlobalImages(frame) is null)
-            return new(false, IsLockedOrUnlabeledProduct(frame) ? "windows_locked" : "chatgpt_mode_required");
+        if (!ChatGptProduct(frame) || GlobalImages(frame.Nodes) is null)
+            return new(false, UnavailableReason(frame.Nodes, WritableEdit(frame) is not null, InputDesktopReadable()));
         return IsIconic(target.Handle) ? new(false, "image_surface_unavailable") : new(true, "ready");
     }
 
@@ -841,6 +859,8 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
     [DllImport("user32.dll")] static extern bool IsWindow(nint window);
     [DllImport("user32.dll")] static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [DllImport("user32.dll", SetLastError = true)] static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool CloseDesktop(nint desktop);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out int process);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetPackageFullName(nint process, ref uint length, StringBuilder? fullName);
 }
