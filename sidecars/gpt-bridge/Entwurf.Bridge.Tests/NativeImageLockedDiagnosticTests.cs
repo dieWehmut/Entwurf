@@ -70,4 +70,21 @@ public sealed class NativeImageLockedDiagnosticTests
     {
         Assert.Equal("chatgpt_mode_required", WindowsImageSurface.UnavailableReason(Frame(images: false, mode: true).Nodes, hasWritableComposer: true, inputDesktopReadable: false));
     }
+
+    [Fact]
+    public void A_readable_chatgpt_work_surface_is_a_missing_image_page_not_a_mode_request()
+    {
+        var nodes = Frame(images: false, mode: false).Nodes
+            .Append(new NativeImageNode("work", "root", "Button", "切换模式，当前模式：ChatGPT 工作")).ToArray();
+        Assert.True(WindowsImageSurface.IsWorkSurface(nodes));
+        Assert.Equal("image_surface_unavailable", WindowsImageSurface.ProbeUnavailableReason(nodes, hasWritableComposer: true, inputDesktopReadable: true));
+    }
+
+    [Fact]
+    public void An_unlabeled_surface_without_the_work_marker_keeps_the_mode_result()
+    {
+        var nodes = Frame(images: false, mode: false).Nodes;
+        Assert.False(WindowsImageSurface.IsWorkSurface(nodes));
+        Assert.Equal("chatgpt_mode_required", WindowsImageSurface.ProbeUnavailableReason(nodes, hasWritableComposer: true, inputDesktopReadable: true));
+    }
 }

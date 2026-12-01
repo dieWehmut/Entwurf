@@ -506,6 +506,11 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
     static bool ImageHome(Frame frame) => !HasLogin(frame.Nodes) && WritableEdit(frame) is { } edit && NativeImagePage.IsHome(frame.Nodes, edit.Id);
     static bool ChatGptProduct(Frame frame) => ImageHome(frame) || frame.Nodes.Any(x => x.Role == "Button" && x.Visible
         && x.Name is "切换模式，当前模式：ChatGPT" or "Switch mode, current mode: ChatGPT");
+    // The updated desktop client can render its ChatGPT Work product while exposing no
+    // Images navigation or model picker at all. That is a readable product surface with a
+    // missing image page, not a request to change modes.
+    internal static bool IsWorkSurface(IReadOnlyList<NativeImageNode> nodes) => nodes.Any(x => x.Role == "Button" && x.Visible
+        && x.Name is "切换模式，当前模式：ChatGPT 工作" or "Switch mode, current mode: ChatGPT Work");
     // A locked Windows desktop can leave the signed-in renderer's interactive labels
     // unreadable. This shape recognizes that renderer state: a normal window with one
     // writable composer and no product marker. UnavailableReason additionally requires
@@ -521,6 +526,8 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
     // lock-specific diagnosis; every other case keeps the ordinary mode requirement.
     internal static string UnavailableReason(IReadOnlyList<NativeImageNode> nodes, bool hasWritableComposer, bool inputDesktopReadable) =>
         !inputDesktopReadable && IsLockedOrUnlabeledProduct(nodes, hasWritableComposer) ? "windows_locked" : "chatgpt_mode_required";
+    internal static string ProbeUnavailableReason(IReadOnlyList<NativeImageNode> nodes, bool hasWritableComposer, bool inputDesktopReadable) =>
+        IsWorkSurface(nodes) ? "image_surface_unavailable" : UnavailableReason(nodes, hasWritableComposer, inputDesktopReadable);
     static NativeImageNode? WritableEdit(Frame frame)
     {
         var candidates = frame.Nodes.Where(x => x.Role == "Edit" && x.Visible && x.Enabled
@@ -661,7 +668,7 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
     {
         var frame = Capture(target, cancellation);
         if (!ChatGptProduct(frame) || GlobalImages(frame.Nodes) is null)
-            return new(false, UnavailableReason(frame.Nodes, WritableEdit(frame) is not null, InputDesktopReadable()));
+            return new(false, ProbeUnavailableReason(frame.Nodes, WritableEdit(frame) is not null, InputDesktopReadable()));
         return IsIconic(target.Handle) ? new(false, "image_surface_unavailable") : new(true, "ready");
     }
 
