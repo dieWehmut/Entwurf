@@ -1349,6 +1349,26 @@ binary still contains the previous bridge, so the new report is not credited to
 the installed application. Real generation remains blocked until the Windows
 session is unlocked and its client surface is readable.
 
+## Resumed client preflight — 2026-12-01
+
+After Windows storage recovered, the installed application and updated ChatGPT
+client were launched normally. The new client package is `26.1120.6357.0`. A
+fixed-identity read-only probe verified its responsive window and empty composer,
+but the Windows session was locked: LogonUI remained and foreground stayed empty.
+The renderer exposed only a disabled Send button, not Images or mode controls.
+The installed bridge therefore remained unavailable.
+
+The bridge now reports this unlabeled locked surface as `windows_locked` rather
+than asking the user to switch mode. The focused tests and full 41-test bridge
+suite pass; TypeScript and 33 frontend tests pass. PR #29 merged the diagnostic
+and PR #30 merged the acceptance record. Both exact-main Pages workflows
+(`bdc0011` and `88d78cd`) completed successfully.
+
+No image generation, original import or final installation check was performed.
+The prior paused run remains paused with no submit intent, and the removed local
+acceptance profile was not recreated or rebound. Local WebUI, installed desktop
+and locked-session generation remain outstanding.
+
 ## Remaining release gates
 
 Historical checks on November 4–5 found a locked or disconnected session, and
