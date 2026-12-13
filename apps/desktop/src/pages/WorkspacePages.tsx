@@ -1,6 +1,8 @@
 import { AutomationPanel, GeneratedImageGallery } from "../components/AutomationPanel";
 import { useEffect, useState } from "react";
+import { Smartphone } from "lucide-react";
 import { Icons } from "../components/Icons";
+import { PhonePairing } from "../components/PhonePairing";
 import type { Run } from "../App";
 import type { StyleSpec, TaskVersion, Theme } from "../lib/types";
 import { type BridgeGate, type BridgeReport, type Capabilities, type WorkspaceClient, type WorkspaceSnapshot } from "../lib/workspace";
@@ -57,6 +59,7 @@ const settingsCategories = [
   { id: "general", label: "常规", icon: Icons.settings, description: "调整界面外观，查看应用信息。" },
   { id: "ocr", label: "OCR", icon: Icons.file, description: "设置文字识别语言，查看本机识别能力。" },
   { id: "chatgpt", label: "ChatGPT 连接", icon: Icons.bot, description: "连接已登录的 ChatGPT 会话，在任务中生成图片。" },
+  { id: "pairing", label: "手机配对", icon: Smartphone, description: "通过本机配对服务把手机连接到这台电脑。" },
   { id: "storage", label: "存储与诊断", icon: Icons.folder, description: "查看项目保存位置，导出脱敏诊断。" },
 ] as const;
 const settingsGroups = [
@@ -66,6 +69,7 @@ const settingsGroups = [
   { id: "ocr-capabilities", category: "ocr", terms: "文字识别能力 Tesseract 已安装 OCR 语言 语言包 重新检测能力" },
   { id: "connection", category: "chatgpt", terms: "ChatGPT 图片生成 连接设置 浏览器 扩展 客户端 会话 后台 锁屏 前往任务页" },
   { id: "bridge", category: "chatgpt", terms: "本机能力报告 结构化规划接口 重新检测能力 窗口 兼容性" },
+  { id: "pairing", category: "pairing", terms: "Entwurf 手机配对 手机 移动设备 配对 连接 扫码 phone pairing QR Open.cmd Windows 电脑端 本机服务 48124" },
   { id: "storage", category: "storage", terms: "项目存储 项目目录 数据库 SQLite IndexedDB 浏览器 本机 保存位置" },
   { id: "diagnostics", category: "storage", terms: "脱敏诊断 导出 JSON 本机能力 项目统计" },
   { id: "licenses", category: "storage", terms: "开源许可 第三方许可证与版权声明 网页依赖清单 licenses" },
@@ -104,6 +108,7 @@ export function SettingsPage({ snapshot, capabilities, client, run, locked, them
       {showGroup("ocr-capabilities") && <section className="panel settings-group"><h3>文字识别能力</h3><div className="settings-card"><dl className="capability-details"><dt>Tesseract</dt><dd>{capabilities?.tesseract_available ? "已检测到" : "未检测到；图片文字保留为待确认"}</dd><dt>已安装 OCR 语言</dt><dd>{capabilities?.ocr_languages.join(", ") || "未检测到语言包"}</dd></dl><button className="secondary-button" disabled={locked} onClick={refreshCapabilities}>重新检测能力</button></div></section>}
       {showGroup("connection") && <section className="panel settings-group"><h3>ChatGPT 图片生成</h3><div className="settings-card"><p>连接与运行状态见任务页</p><p className="muted">默认使用浏览器扩展，也可选择 ChatGPT 客户端。请保持所选应用与本机服务运行；任务使用独立窗口，保留原有会话与草稿。客户端锁屏运行仍待实机验证。生成的图片独立保存在任务中。</p><div className="handoff-actions"><button className="secondary-button" disabled={locked} onClick={() => { void run("打开连接设置", () => client.call("open_automation_setup", undefined)); }}>ChatGPT 连接设置</button><button className="secondary-button" disabled={locked || !snapshot?.selected_task_id} onClick={onOpenTasks}>前往任务页</button></div></div></section>}
       {showGroup("bridge") && <section className="panel settings-group"><h3>本机能力报告</h3><div className="settings-card"><button className="secondary-button" disabled={locked} onClick={refreshCapabilities}>重新检测能力</button>{capabilities ? <p className="muted">{capabilities.bridge ? "结构化规划接口：" : ""}{capabilities.bridge_detail}</p> : <p className="empty-note">尚未取得本机检测结果。</p>}{capabilities?.bridge && <BridgeDiscovery report={capabilities.bridge} />}</div></section>}
+      {showGroup("pairing") && <PhonePairing />}
       {showGroup("storage") && <section className="panel settings-group"><h3>项目存储</h3><div className="settings-card"><div className="setting-row"><div><strong>{storageName}</strong><p>{client.runtime === "browser" ? "项目保存在此浏览器。清除网站数据会删除项目，请定期导出结果。" : "项目与原始资料保存在本机，重新打开应用后可继续。"}</p></div></div><p className="path-text">项目目录：{snapshot?.root ?? "未打开"}</p></div></section>}
       {showGroup("diagnostics") && <section className="panel settings-group"><h3>脱敏诊断</h3><div className="settings-card"><p className="muted">将本机能力与项目统计保存为脱敏诊断 JSON，不包含资料正文或提示词。</p><button className="secondary-button" disabled={locked} onClick={() => { void run("导出脱敏诊断", async () => { setDiagnosticsPath(null); const savedPath = await client.call("export_diagnostics", undefined); if (!savedPath?.trim()) return; setDiagnosticsPath(savedPath); return null; }); }}>导出脱敏诊断</button>{diagnosticsPath && <p className="path-text" role="status">已保存：{diagnosticsPath}</p>}</div></section>}
       {showGroup("licenses") && <section className="panel settings-group"><h3>开源许可</h3><div className="settings-card"><p><a href={`${import.meta.env.BASE_URL}licenses/THIRD-PARTY-NOTICES.txt`} target="_blank" rel="noreferrer">第三方许可证与版权声明</a></p><p><a href={`${import.meta.env.BASE_URL}licenses/dependency-inventory.json`} target="_blank" rel="noreferrer">网页依赖清单</a></p></div></section>}

@@ -831,3 +831,35 @@ summary { cursor: pointer; }
   .titlebar:has(.window-controls) .titlebar-menu-trigger { padding-inline: 4px; }
   .window-controls button { width: 30px; }
 }
+
+/* 手机配对分区。仅在打开该分区时挂载 iframe。 */
+.pairing-group .pairing-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.pairing-group .pairing-head h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.pairing-title-icon { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); border: 1px solid color-mix(in srgb, var(--info) 22%, transparent); }
+.pairing-head .status-pill { font-size: 11px; padding: 3px 9px; }
+.pairing-card > p:first-child { font-size: 13px; }
+.pairing-frame-wrap { position: relative; margin: 14px 0; border: 1px solid var(--border-strong); border-radius: 12px; overflow: hidden; background: var(--canvas-bg); min-height: 460px; }
+.pairing-frame-wrap iframe { display: block; width: 100%; height: 460px; border: 0; background: var(--surface-solid); color-scheme: dark light; }
+.pairing-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; background: var(--surface-solid); }
+.pairing-waiting, .pairing-stalled { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 420px; }
+.pairing-waiting strong, .pairing-stalled strong { font-size: 14px; color: var(--text); }
+.pairing-waiting p, .pairing-stalled p { font-size: 13px; line-height: 1.7; color: var(--muted); }
+.pairing-stalled p code { font-family: var(--font-mono); font-size: 12px; padding: 1px 6px; border-radius: 5px; background: var(--surface-raised); border: 1px solid var(--border); color: var(--text-soft); }
+.pairing-stalled-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; color: var(--warn); background: var(--warn-wash); border: 1px solid color-mix(in srgb, var(--warn) 24%, transparent); }
+.pairing-stalled .secondary-button { margin-top: 4px; min-height: 38px; font-size: 13px; }
+.pairing-beacon { position: relative; display: grid; place-items: center; width: 64px; height: 64px; }
+.pairing-beacon::before, .pairing-beacon::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--info) 45%, transparent); animation: pairing-pulse 2.2s ease-out infinite; }
+.pairing-beacon::after { animation-delay: 1.1s; }
+.pairing-beacon-core { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); border: 1px solid color-mix(in srgb, var(--info) 30%, transparent); }
+@keyframes pairing-pulse { 0% { transform: scale(0.68); opacity: 0.9; } 100% { transform: scale(1.25); opacity: 0; } }
+.pairing-endpoint { position: absolute; bottom: 10px; left: 0; right: 0; font: 11px var(--font-mono); color: var(--muted); opacity: 0.75; }
+.pairing-note { font-size: 12px; color: var(--muted); }
+.pairing-note code { font-family: var(--font-mono); font-size: 11px; }
+@media (max-width: 760px) {
+  .pairing-frame-wrap { min-height: 460px; border-radius: 10px; }
+  .pairing-overlay { padding: 18px 14px; }
+  .pairing-stalled .secondary-button { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pairing-beacon::before, .pairing-beacon::after { animation: none; opacity: 0.4; }
+}

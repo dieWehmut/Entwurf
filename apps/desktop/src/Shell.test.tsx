@@ -114,6 +114,26 @@ it('opens the collapsed project form from the File menu and focuses its input', 
   expect(document.querySelector('.project-manager')).toHaveAttribute('open');
 });
 
+it('mounts the phone pairing iframe only inside its settings section and unmounts it on leave', async () => {
+  const { user } = mount();
+  await screen.findByLabelText('当前任务');
+  await user.click(screen.getByRole('button', { name: '打开设置' }));
+  expect(screen.queryByTitle('Entwurf 手机配对')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '手机配对' }));
+  const frame = await screen.findByTitle('Entwurf 手机配对');
+  expect(frame).toHaveAttribute('src', 'http://127.0.0.1:48124/pairing?embed=1');
+  expect(screen.getByRole('heading', { name: 'Entwurf 手机配对' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '常规' }));
+  expect(screen.queryByTitle('Entwurf 手机配对')).not.toBeInTheDocument();
+  const search = screen.getByRole('searchbox', { name: '搜索设置' });
+  await user.type(search, 'Open.cmd');
+  expect(screen.getByTitle('Entwurf 手机配对')).toHaveAttribute('src', 'http://127.0.0.1:48124/pairing?embed=1');
+  await user.clear(search);
+  await user.type(search, '手机配对');
+  expect(screen.getByTitle('Entwurf 手机配对')).toBeVisible();
+  expect(screen.queryByLabelText('界面主题')).not.toBeInTheDocument();
+});
+
 it('searches settings content across categories, handles no results and clears with Escape', async () => {
   const { user, call } = mount();
   await screen.findByLabelText('当前任务');
