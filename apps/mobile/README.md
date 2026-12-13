@@ -13,7 +13,7 @@ cargo run --locked -j 1 -p entwurf-web --bin entwurf-mobile -- --root artifacts/
 - `--root` 必填，指向**项目的父目录**。目录不存在时会创建。示例使用 Git 忽略的验收目录，正式使用请另选私有、可备份的目录。
 - 服务固定绑定 `127.0.0.1`，默认端口为 `48124`。指定 `--port 0` 会自动选择空闲端口。终端输出 `Gateway` 和 `Pairing code`。按 Ctrl+C 结束。
 - 一次启动只允许一次配对。6 位短码有效 5 分钟，连续 5 次失败即失效。会话有效 1 小时。断开、过期、手机进程退出或换机后，重启服务获取新码。不要把短码或请求头写进日志、截图或工单。
-- 如从 WSL 运行，先确认模拟器宿主机可通过回环访问该端口。也可直接在宿主机运行相同的 Rust 命令。不要把监听地址改成公网或局域网地址。
+- 如从 WSL 运行，先确认 Windows 可通过回环访问该端口。保持 `entwurf-mobile` 仅监听回环。上面的命令只启动手机服务，局域网连接还需要 Windows 入口。
 
 ## 构建和使用 Android 客户端
 
@@ -26,7 +26,21 @@ Set-Location apps/mobile/android
 .\gradlew.bat --max-workers=1 :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
-打开 Entwurf。模拟器默认服务地址为 `http://10.0.2.2:48124`。已有同端口本机转发时使用 `http://127.0.0.1:48124`。输入短码配对后，选择项目或填写项目名并创建。在项目中填写任务标题、可选章节，创建后查看任务 ID 和状态。点击「刷新」读取电脑上的变更。
+### 连接电脑
+
+**HTTP 未加密，配对码、会话令牌和项目内容会以明文传输。** 只在可信的同一子网使用局域网连接。公共网络请改用 USB 转发。
+
+| 连接方式 | 电脑端准备 | 手机填写的电脑地址 |
+| --- | --- | --- |
+| 可信局域网（仅 debug APK） | 启动 Windows 局域网入口。在 `ipconfig` 中确认连接手机所在网络的网卡 IPv4 | 如 `192.168.1.23`、`172.16.0.5:48124` 或 `http://10.0.0.8:48124` |
+| USB | 连接手机后执行 `adb reverse tcp:48124 tcp:48124` | `127.0.0.1` 或 `localhost` |
+| Android 模拟器 | 确认宿主机回环端口可访问 | `10.0.2.2` 或 `http://10.0.2.2:48124` |
+
+Windows 局域网入口需在 `0.0.0.0:48124` 监听，只接受本机同子网的连接，保留认证和限速，将请求转到 WSL 同端口回环服务并使用回环 Host。手机填写 Windows 的实际内网 IP。不要填写 `0.0.0.0` 或 WSL 虚拟网卡地址，也不要把调试或管理接口转发到局域网。
+
+地址可以省略 `http://` 和默认端口 `48124`。使用其他端口时在 IP 后加 `:端口`。核对地址后输入电脑终端显示的 6 位一次性配对码。更换手机或重新配对前，请重启电脑端手机服务。USB 测试结束后执行 `adb reverse --remove tcp:48124`。
+
+配对后，选择项目或填写项目名并创建。在项目中填写任务标题、可选章节，创建后查看任务 ID 和状态。点击「刷新」读取电脑上的变更。
 
 手机上显示的「电脑目录」是工作根目录下的项目子目录。桌面端选择「文件 → 打开项目」，打开这个子目录，核对同名项目和任务。桌面已打开的项目需要重新打开才能载入外部更改。请避免两个入口同时编辑同一项目。若网络中断，先刷新确认写入结果，再决定是否重新提交。
 
@@ -40,10 +54,11 @@ cargo build --locked -j 1 -p entwurf-web --bin entwurf-mobile
 
 ENTWURF_MOBILE_BIN="$PWD/target/debug/entwurf-mobile" \
   apps/mobile/android/gradlew -p apps/mobile/android --max-workers=1 \
-  :app:compileDebugAndroidTestJavaWithJavac :app:lintDebug :app:testDebugUnitTest --rerun
+  :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:lintRelease \
+  :app:testDebugUnitTest --rerun :app:testReleaseUnitTest --rerun
 ```
 
-`ENTWURF_MOBILE_BIN` 填当前系统上构建的二进制绝对路径。Windows 文件名为 `entwurf-mobile.exe`。省略该环境变量时会跳过 JVM 真实回环用例，仍会测试地址和短码格式。JVM 回环用例把项目留在 `app/build/loopback-*` 供检查。自测不需要模拟器、账号或付费服务。
+`ENTWURF_MOBILE_BIN` 填当前系统上构建的二进制绝对路径。Windows 文件名为 `entwurf-mobile.exe`。省略该环境变量时会跳过 JVM 真实回环用例，仍会测试 debug 与 release 的地址范围、短码格式和重定向拦截。JVM 回环用例把项目留在 `app/build/loopback-*` 供检查。自测不需要模拟器、账号或付费服务。
 
 ## Windows 主控联调
 
@@ -55,19 +70,23 @@ adb -s $Serial install -r .\app\build\outputs\apk\debug\app-debug.apk
 adb -s $Serial install -r .\app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk
 ```
 
-准备专用工作根目录。联调用例会消耗短码，并在该目录内保留一个名称以「手机验收」开头的真实项目。手动配对和自动联调各需要一次单独的服务启动。
+准备专用工作根目录。联调用例会消耗短码，并在该目录内保留一个名称以「手机验收」开头的真实项目。手动配对和自动联调各需要一次单独的服务启动。验证局域网时先启动 Windows 入口，把示例 IP 换成电脑实际内网 IPv4。此路径不需要 `adb reverse`。
 
 ```powershell
-$Gateway = 'http://10.0.2.2:48124'
+$Gateway = 'http://10.0.0.8:48124'
 $Code = Read-Host '输入本次 6 位短码'
 adb -s $Serial shell am instrument -w -e gateway $Gateway -e code $Code -e class dev.entwurf.mobile.LiveControlTest dev.entwurf.mobile.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-预期输出 `OK (1 test)`。用例操作真实 Activity，创建项目和「第二章」的任务「抛物线与焦点」，重建 Activity，从项目列表重新进入并核对同一任务 ID、章节及草稿状态，最后断开会话。电脑目录应含 `entwurf-<UUID>/project.sqlite3` 和 `project.json`。用桌面端打开这个子目录继续验收。
+预期输出 `OK (1 test)`。用例先检查 Android 对目标 IP 和普通域名的明文策略，再操作真实 Activity，创建项目和「第二章」的任务「抛物线与焦点」，重建 Activity，从项目列表重新进入并核对同一任务 ID、章节及草稿状态，最后断开会话。电脑目录应含 `entwurf-<UUID>/project.sqlite3` 和 `project.json`。用桌面端打开这个子目录继续验收。
 
 ## 访问边界与接口
 
-电脑端入口为 [src/mobile/main.rs](../../crates/entwurf-web/src/mobile/main.rs)。短码仅用于 `POST /v1/pair`，请求体为 `{"code":"六位数字"}`。其余请求使用 `Authorization: Bearer <token>`。客户端只在内存中持有令牌，服务仅保存令牌摘要。没有请求日志。服务拒绝带 Origin、未允许的 Host 或查询参数的请求。HTTP 仅用于可信本机链路，手机端禁用代理、缓存和重定向。
+电脑端入口为 [src/mobile/main.rs](../../crates/entwurf-web/src/mobile/main.rs)。短码仅用于 `POST /v1/pair`，请求体为 `{"code":"六位数字"}`。其余请求使用 `Authorization: Bearer <token>`。客户端只在内存中持有令牌，服务仅保存令牌摘要。没有请求日志。服务拒绝带 Origin、未允许的 Host 或查询参数的请求。手机端禁用代理、缓存和重定向。
+
+release 仅允许 `127.0.0.1`（`localhost` 会转换为此地址）和 `10.0.2.2`。debug 另允许 `10.0.0.0/8`、`172.16.0.0/12` 和 `192.168.0.0/16`。请使用四段十进制 IPv4，各段不能有前导零。公网地址、其他域名、用户名密码、非根路径、查询串和片段均会被拒绝。
+
+[Android 网络安全配置](https://developer.android.com/privacy-and-security/security-config#domain) 按域名或后缀匹配。两个版本都默认禁止明文。debug 构建仅为数字末段 `0` 到 `255` 生成后缀例外，后缀本身无法区分公网和内网。所有请求都通过 [Gateway](android/app/src/main/java/dev/entwurf/mobile/Gateway.java) 校验完整地址，再构造固定的 API 路径。
 
 | 请求 | 作用 |
 | --- | --- |
