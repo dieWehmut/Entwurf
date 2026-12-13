@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Entwurf</string>
+    <string name="pair_title">与电脑配对</string>
+    <string name="pair_intro">在电脑上启动 Entwurf 手机服务，输入终端显示的 6 位配对码。</string>
+    <string name="gateway_label">服务地址</string>
+    <string name="gateway_default" translatable="false">http://10.0.2.2:48124</string>
+    <string name="code_label">一次性配对码</string>
+    <string name="code_hint">6 位数字</string>
+    <string name="pair">配对并查看项目</string>
+    <string name="pair_help">配对码 5 分钟内有效。会话只保存在内存中。需要新配对码时，请重启电脑端服务。</string>
+    <string name="refresh">刷新</string>
+    <string name="disconnect">断开</string>
+    <string name="back_projects">‹　全部项目</string>
+    <string name="back_tasks">‹　项目任务</string>
+    <string name="projects_title">电脑上的项目</string>
+    <string name="projects_intro">项目和任务保存在电脑指定的工作目录中。</string>
+    <string name="new_project">创建项目</string>
+    <string name="new_task">创建任务</string>
+    <string name="project_name">项目名称</string>
+    <string name="task_title">任务标题</string>
+    <string name="chapter">章节（选填）</string>
+    <string name="required">请填写此项</string>
+    <string name="project_list">全部项目 · %1$d</string>
+    <string name="task_list">项目任务 · %1$d</string>
+    <string name="empty_projects">当前目录还没有可用项目。</string>
+    <string name="empty_tasks">还没有任务。填写标题即可创建。</string>
+    <string name="project_info">电脑目录　%1$s</string>
+    <string name="project_row">%1$d 个任务　·　%2$s</string>
+    <string name="task_info">%1$s　/　%2$s</string>
+    <string name="no_chapter">未指定章节</string>
+    <string name="status_line">%1$s　·　%2$d 个版本</string>
+    <string name="saved">已保存到电脑</string>
+    <string name="task_id">任务 ID</string>
+    <string name="last_update">更新时间（UTC）</string>
+    <string name="knowledge">当前版本有 %1$d 个来源、%2$d 个节点和 %3$d 条关联。</string>
+    <string name="draft_help">在电脑上打开项目目录，选择此任务后即可导入资料。</string>
+    <string name="bad_pairing">请使用回环或模拟器地址和端口，并输入 6 位数字。</string>
+    <string name="bad_code">配对码有误、过期或已使用。请核对，或重启电脑端服务获取新码。</string>
+    <string name="expired">会话已失效，请重启电脑端服务后重新配对。</string>
+    <string name="invalid_input">请检查名称或标题。项目名称不能包含路径分隔符或冒号。</string>
+    <string name="unavailable">项目无法访问或已变更，请刷新项目列表并检查电脑目录。</string>
+    <string name="connection_failed">无法确认连接，请检查服务地址和电脑端口。</string>
+    <string name="no_reply">未收到电脑确认。请先刷新列表，核对结果后再操作。</string>
+    <string name="disconnected_locally">手机已断开。电脑端未确认，请关闭电脑端服务以结束会话。</string>
+</resources>

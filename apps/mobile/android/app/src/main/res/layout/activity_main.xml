@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/container" android:orientation="vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:focusableInTouchMode="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minHeight="68dp" android:gravity="center_vertical"
+        android:paddingStart="20dp" android:paddingEnd="12dp" android:orientation="horizontal">
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:gravity="center_vertical"
+            android:textSize="21sp" android:textStyle="bold" android:textColor="@color/ink"
+            android:text="@string/app_name" android:drawableStart="@drawable/ic_entwurf"
+            android:drawablePadding="10dp" />
+        <Button android:id="@+id/refresh" style="@style/Action" android:text="@string/refresh" />
+        <Button android:id="@+id/disconnect" style="@style/Action" android:text="@string/disconnect"
+            android:textColor="@color/muted" />
+    </LinearLayout>
+    <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent" android:layout_height="4dp"
+        android:indeterminate="true" android:visibility="invisible" />
+    <ScrollView android:id="@+id/scroll" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingStart="24dp" android:paddingEnd="24dp"
+            android:paddingBottom="36dp" android:paddingTop="8dp">
+            <Button android:id="@+id/back" style="@style/Action" android:paddingStart="0dp"
+                android:paddingEnd="12dp" />
+            <TextView android:id="@+id/title" style="@style/Body" android:textColor="@color/ink"
+                android:textSize="28sp" android:textStyle="bold" android:layout_marginTop="12dp" />
+            <TextView android:id="@+id/subtitle" style="@style/Body" android:layout_marginTop="8dp" />
+            <TextView android:id="@+id/error" style="@style/Body" android:layout_marginTop="12dp"
+                android:textColor="#A3202A" android:accessibilityLiveRegion="polite" />
+
+            <LinearLayout android:id="@+id/pair_form" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical">
+                <TextView style="@style/Label" android:text="@string/gateway_label"
+                    android:labelFor="@+id/gateway" />
+                <EditText android:id="@id/gateway" style="@style/Input" android:inputType="textUri"
+                    android:text="@string/gateway_default" android:imeOptions="actionNext" />
+                <TextView style="@style/Label" android:text="@string/code_label"
+                    android:labelFor="@+id/code" />
+                <EditText android:id="@id/code" style="@style/Input" android:inputType="numberPassword"
+                    android:importantForAutofill="no" android:maxLength="6" android:saveEnabled="false"
+                    android:hint="@string/code_hint" android:imeOptions="actionDone" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/create_form" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content">
+                <TextView android:id="@+id/name_label" style="@style/Label" android:labelFor="@+id/name" />
+                <EditText android:id="@id/name" style="@style/Input" android:inputType="text" />
+                <EditText android:id="@+id/chapter" style="@style/Input" android:inputType="text"
+                    android:hint="@string/chapter" android:imeOptions="actionDone" />
+            </LinearLayout>
+            <Button android:id="@+id/submit" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="18dp"
+                android:background="@drawable/primary" android:minHeight="52dp"
+                android:textColor="@android:color/white" android:textSize="16sp" android:textStyle="bold" />
+            <TextView android:id="@+id/help" style="@style/Body" android:text="@string/pair_help"
+                android:textSize="14sp" android:layout_marginTop="20dp" />
+
+            <TextView android:id="@+id/list_title" style="@style/Label" />
+            <TextView android:id="@+id/empty" style="@style/Body" android:layout_marginTop="10dp" />
+            <LinearLayout android:id="@+id/rows" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" />
+
+            <LinearLayout android:id="@+id/details" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical">
+                <TextView style="@style/Label" android:text="@string/saved" android:textColor="#186B46" />
+                <TextView android:id="@+id/task_status" style="@style/Body" android:layout_marginTop="6dp" />
+                <TextView style="@style/Label" android:text="@string/task_id" />
+                <TextView android:id="@+id/task_id" style="@style/Body" android:textIsSelectable="true" />
+                <TextView style="@style/Label" android:text="@string/last_update" />
+                <TextView android:id="@+id/task_time" style="@style/Body" />
+                <TextView android:id="@+id/knowledge" style="@style/Body" android:layout_marginTop="20dp" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>
