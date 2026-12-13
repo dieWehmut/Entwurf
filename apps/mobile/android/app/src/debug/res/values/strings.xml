@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pair_intro">HTTP 传输未加密。请在同一可信局域网内核对电脑 IP，再输入电脑显示的 6 位配对码。</string>
+    <string name="gateway_default" translatable="false"></string>
+    <string name="gateway_hint">电脑 IP，如 192.168.1.23</string>
+    <string name="bad_pairing">请填写电脑的内网 IPv4 地址（如 10.0.0.8 或 192.168.1.23:48124）和 6 位配对码。</string>
+    <string name="connection_failed">无法连接。请核对电脑 IP 和端口，检查同一子网的局域网入口或 USB 转发。</string>
+</resources>

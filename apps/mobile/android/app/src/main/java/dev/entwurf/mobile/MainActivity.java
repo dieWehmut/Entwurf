@@ -68,6 +68,11 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void submit() {
+        if (page.screen == Screen.PAIR && address.getText().toString().trim().isEmpty()) {
+            address.setError(getString(R.string.required));
+            address.requestFocus();
+            return;
+        }
         EditText required = page.screen == Screen.PAIR ? code : name;
         String value = required.getText().toString().trim();
         if (value.isEmpty()) {

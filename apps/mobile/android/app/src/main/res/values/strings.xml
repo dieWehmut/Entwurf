@@ -4,12 +4,13 @@
     <string name="chevron" translatable="false">›</string>
     <string name="pair_title">与电脑配对</string>
     <string name="pair_intro">在电脑上启动 Entwurf 手机服务，输入终端显示的 6 位配对码。</string>
-    <string name="gateway_label">服务地址</string>
+    <string name="gateway_label">电脑地址（默认端口 48124）</string>
+    <string name="gateway_hint">电脑地址，如 127.0.0.1</string>
     <string name="gateway_default" translatable="false">http://10.0.2.2:48124</string>
     <string name="code_label">一次性配对码</string>
-    <string name="code_hint">6 位数字</string>
+    <string name="code_hint">6 位数字配对码</string>
     <string name="pair">配对并查看项目</string>
-    <string name="pair_help">配对码 5 分钟内有效。会话只保存在内存中。需要新配对码时，请重启电脑端服务。</string>
+    <string name="pair_help">USB 转发填 127.0.0.1，模拟器可填 10.0.2.2。\n\n配对码 5 分钟内有效，只能使用一次。会话只保存在内存中。重启电脑端服务可获取新码。</string>
     <string name="refresh">刷新</string>
     <string name="disconnect">断开</string>
     <string name="back_projects">‹　全部项目</string>
@@ -36,7 +37,7 @@
     <string name="last_update">更新时间（UTC）</string>
     <string name="knowledge">当前版本有 %1$d 个来源、%2$d 个节点和 %3$d 条关联。</string>
     <string name="draft_help">在电脑上打开项目目录，选择此任务后即可导入资料。</string>
-    <string name="bad_pairing">请使用回环或模拟器地址和端口，并输入 6 位数字。</string>
+    <string name="bad_pairing">请填写回环或模拟器地址，并输入 6 位配对码。</string>
     <string name="bad_code">配对码有误、过期或已使用。请核对，或重启电脑端服务获取新码。</string>
     <string name="expired">会话已失效，请重启电脑端服务后重新配对。</string>
     <string name="invalid_input">请检查名称或标题。项目名称不能包含路径分隔符或冒号。</string>
