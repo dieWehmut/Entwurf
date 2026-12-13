@@ -40,10 +40,165 @@ public final class MainActivity extends ComponentActivity {
     private Future<?> search;
     private int generation;
 
+    private boolean settingsOpen, codeVisible;
+    private long scannedExpiry;
+    private android.widget.ImageView preview;
+    private TextView previewStatus;
+    private final androidx.activity.result.ActivityResultLauncher<com.journeyapps.barcodescanner.ScanOptions>
+        scanner = registerForActivityResult(new com.journeyapps.barcodescanner.ScanContract(), result -> {
+            if (result.getContents() == null) {
+                toast(R.string.scan_cancelled);
+                return;
+            }
+            if (page == null || page.screen != Screen.PAIR || !address.isEnabled()) return;
+            try {
+                dev.diewehmut.companion.PairingPayload payload =
+                    dev.diewehmut.companion.PairingPayload.parse(result.getContents(), "Entwurf");
+                model.selectComputer();
+                address.setText(Gateway.normalizeOrigin(payload.address));
+                code.setText(payload.code);
+                scannedExpiry = payload.expiresAt;
+                setCodeVisible(false);
+                text(R.id.subtitle).setText(R.string.confirm_address);
+                toast(R.string.confirm_address);
+                findViewById(R.id.scroll).scrollTo(0, 0);
+            } catch (IllegalArgumentException invalid) {
+                code.setText("");
+                toast(R.string.invalid_scan);
+            }
+        });
+
+    private void toast(int resource) {
+        android.widget.Toast.makeText(this, resource, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void setCodeVisible(boolean show) {
+        codeVisible = show;
+        int position = Math.max(code.getSelectionStart(), 0);
+        code.setTransformationMethod(show ? null :
+                android.text.method.PasswordTransformationMethod.getInstance());
+        code.setSelection(Math.min(code.length(), position));
+        android.widget.ImageButton eye = findViewById(R.id.toggle_code);
+        eye.setImageResource(show ? R.drawable.ic_eye_off : R.drawable.ic_eye);
+        eye.setContentDescription(getString(show ? R.string.conceal_pin : R.string.reveal_pin));
+        eye.setSelected(show);
+    }
+
+    private void configureControls() {
+        setCodeVisible(false);
+        findViewById(R.id.toggle_code).setOnClickListener(v -> setCodeVisible(!codeVisible));
+        code.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(Editable s) { scannedExpiry = 0; }
+        });
+        visible(R.id.scan_pair, BuildConfig.TRUSTED_LAN);
+        findViewById(R.id.scan_pair).setOnClickListener(v -> {
+            if (!BuildConfig.TRUSTED_LAN || page.screen != Screen.PAIR) return;
+            setCodeVisible(false);
+            try {
+                scanner.launch(new com.journeyapps.barcodescanner.ScanOptions()
+                    .setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
+                    .setOrientationLocked(false).setBeepEnabled(false)
+                    .setPrompt(getString(R.string.scan_instruction)));
+            } catch (RuntimeException unsupported) { toast(R.string.scan_cancelled); }
+        });
+        findViewById(R.id.nav_projects).setOnClickListener(v -> {
+            switchSettings(false);
+            if (page.screen == Screen.PAIR) toast(R.string.pair_first);
+            else if (page.screen != Screen.PROJECTS) model.home();
+        });
+        findViewById(R.id.nav_pair).setOnClickListener(v -> showConnection());
+        findViewById(R.id.settings_pair).setOnClickListener(v -> showConnection());
+        findViewById(R.id.nav_settings).setOnClickListener(v -> switchSettings(true));
+        findViewById(R.id.settings_update).setOnClickListener(v -> GithubUpdater.check(this, "Entwurf"));
+        text(R.id.settings_version).setText(BuildConfig.VERSION_NAME);
+        preview = new android.widget.ImageView(this);
+        preview.setContentDescription(getString(R.string.preview_image));
+        preview.setAdjustViewBounds(true);
+        preview.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        previewStatus = new TextView(this);
+        previewStatus.setTextColor(getColor(R.color.muted));
+        previewStatus.setPadding(0, 16, 0, 18);
+        LinearLayout details = findViewById(R.id.details);
+        details.addView(preview, 0, new LinearLayout.LayoutParams(-1, -2));
+        details.addView(previewStatus, 1);
+        preview.setOnClickListener(v -> {
+            if (preview.getDrawable() == null) return;
+            android.widget.ImageView expanded = new android.widget.ImageView(this);
+            expanded.setImageDrawable(preview.getDrawable());
+            expanded.setAdjustViewBounds(true);
+            expanded.setContentDescription(getString(R.string.preview_image));
+            expanded.setBackgroundColor(android.graphics.Color.BLACK);
+            android.app.Dialog dialog = new android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar);
+            dialog.setContentView(expanded);
+            expanded.setOnClickListener(image -> dialog.dismiss());
+            dialog.show();
+        });
+    }
+
+    private void showConnection() {
+        switchSettings(false);
+        if (page.screen == Screen.PAIR) {
+            findViewById(R.id.scroll).scrollTo(0, 0);
+            return;
+        }
+        new android.app.AlertDialog.Builder(this).setTitle(R.string.nav_pair)
+            .setMessage(getString(R.string.current_computer, model.state().getValue().origin))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.switch_computer, (dialog, which) -> model.disconnect()).show();
+    }
+
+    private void switchSettings(boolean open) {
+        setCodeVisible(false);
+        settingsOpen = open;
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(code.getWindowToken(), 0);
+        findViewById(R.id.container).requestFocus();
+        visible(R.id.settings_page, open);
+        visible(R.id.scroll, !open);
+        visible(R.id.update, !open);
+        text(R.id.toolbar_title).setText(open ? R.string.nav_settings : R.string.app_name);
+        updateNav();
+        View target = findViewById(open ? R.id.settings_page : R.id.scroll);
+        target.animate().cancel();
+        target.setAlpha(.6f);
+        target.animate().alpha(1f).setDuration(155).start();
+    }
+
+    private void updateNav() {
+        boolean pairing = page.screen == Screen.PAIR;
+        findViewById(R.id.nav_projects).setSelected(!settingsOpen && !pairing);
+        findViewById(R.id.nav_pair).setSelected(!settingsOpen && pairing);
+        findViewById(R.id.nav_settings).setSelected(settingsOpen);
+        back.setEnabled(settingsOpen || model.state().getValue().busy ||
+                page.screen == Screen.PROJECT || page.screen == Screen.TASK);
+    }
+
+    private void displayPreview(JSONObject task) {
+        JSONObject image = task.optJSONObject("image");
+        preview.setImageDrawable(null);
+        preview.setVisibility(View.GONE);
+        previewStatus.setVisibility(image == null ? View.GONE : View.VISIBLE);
+        if (image == null) return;
+        previewStatus.setText(R.string.loading_image);
+        model.preview(page, bitmap -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (bitmap == null) {
+                previewStatus.setText(R.string.preview_failed);
+                return;
+            }
+            preview.setImageBitmap(bitmap);
+            preview.setVisibility(View.VISIBLE);
+            previewStatus.setText(getString(R.string.preview_ready,
+                image.optInt("width", bitmap.getWidth()), image.optInt("height", bitmap.getHeight())));
+        });
+    }
+
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override
         public void handleOnBackPressed() {
-            model.back(page);
+            if (settingsOpen) switchSettings(false);
+            else model.back(page);
         }
     };
 
@@ -86,6 +241,7 @@ public final class MainActivity extends ComponentActivity {
                 return true;
             });
         }
+        configureControls();
         model.state().observe(this, this::render);
     }
 
@@ -179,6 +335,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override
     protected void onPause() {
+        setCodeVisible(false);
         model.pause();
         super.onPause();
     }
@@ -191,6 +348,11 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void submit() {
+        if (page.screen == Screen.PAIR && scannedExpiry != 0 && scannedExpiry <= System.currentTimeMillis()) {
+            code.setText("");
+            toast(R.string.invalid_scan);
+            return;
+        }
         if (page.screen == Screen.PAIR && address.getText().toString().trim().isEmpty()) {
             address.setError(getString(R.string.required));
             address.requestFocus();
@@ -226,7 +388,8 @@ public final class MainActivity extends ComponentActivity {
             showPage();
             findViewById(R.id.scroll).scrollTo(0, 0);
         }
-        back.setEnabled(state.busy || page.screen == Screen.PROJECT || page.screen == Screen.TASK);
+        updateNav();
+        text(R.id.settings_status).setText(state.origin == null ? getString(R.string.settings_status_none) : state.origin);
         visible(R.id.connected_address, state.origin != null);
         text(R.id.connected_address).setText(state.origin);
         visible(R.id.error, state.error != 0);
@@ -236,7 +399,8 @@ public final class MainActivity extends ComponentActivity {
         }
         findViewById(R.id.progress).setVisibility(state.busy ? View.VISIBLE : View.INVISIBLE);
         for (int id : new int[]{R.id.submit, R.id.refresh, R.id.back, R.id.disconnect, R.id.discover,
-                R.id.gateway, R.id.code, R.id.name, R.id.chapter}) {
+                R.id.gateway, R.id.code, R.id.name, R.id.chapter, R.id.scan_pair, R.id.toggle_code,
+                R.id.nav_projects, R.id.nav_pair, R.id.settings_pair}) {
             findViewById(id).setEnabled(!state.busy);
         }
         for (LinearLayout list : new LinearLayout[]{rows, devices}) {
@@ -248,6 +412,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void showPage() {
+        setCodeVisible(false);
+        preview.setImageDrawable(null);
         boolean pairing = page.screen == Screen.PAIR;
         boolean projects = page.screen == Screen.PROJECTS;
         boolean project = page.screen == Screen.PROJECT;
@@ -339,6 +505,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void showTask(JSONObject task) {
+        displayPreview(task);
         text(R.id.title).setText(task.optString("title"));
         text(R.id.subtitle).setText(getString(R.string.task_info,
                 page.project.optString("name"), chapterName(task)));

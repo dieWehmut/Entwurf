@@ -1,5 +1,7 @@
 package dev.entwurf.mobile;
 
+import android.graphics.Bitmap;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -12,6 +14,8 @@ import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -22,6 +26,7 @@ final class Gateway {
             " *(?:http://)?(localhost|(?:[0-9]{1,3}\\.){3}[0-9]{1,3})(?::([1-9][0-9]{0,4}))?/? *");
     private static final int DEFAULT_PORT = 48124;
     private static final int MAX_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_IMAGE_BYTES = 32 * 1024 * 1024;
     private static final long LIFETIME = TimeUnit.HOURS.toMillis(1);
     private final String origin;
     private final long startedAt;
@@ -132,6 +137,19 @@ final class Gateway {
         return request("GET", "/projects/" + segment(key) + "/tasks/" + segment(id), null);
     }
 
+    /** Verified original image, downsampled so its long edge is at most 2048px. Worker thread only. */
+    Bitmap preview(String key, String taskId, String sha256) throws IOException {
+        if (timeLeft() == 0) {
+            token = null;
+            throw new Rejected(401);
+        }
+        if (sha256 == null || !sha256.matches("[0-9a-f]{64}")) {
+            throw new IOException("Invalid image hash");
+        }
+        String route = "/projects/" + segment(key) + "/tasks/" + segment(taskId) + "/image";
+        return ImageDecoder.decode(imageBytes(route, sha256));
+    }
+
     void disconnect() throws IOException, JSONException {
         try {
             request("DELETE", "/session", null);
@@ -143,6 +161,58 @@ final class Gateway {
     private static String segment(String id) throws IOException {
         if (!id.matches("[A-Za-z0-9_-]{1,128}")) throw new IOException("Invalid identifier");
         return id;
+    }
+
+    // Same transport rules as request(): no redirects, fixed timeouts, bounded body.
+    // The body is hashed while streaming and must match the task's recorded SHA-256.
+    private byte[] imageBytes(String route, String sha256) throws IOException {
+        URL url = new URL(origin + "/v1" + route);
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+        try {
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(15000);
+            connection.setRequestMethod("GET");
+            connection.setRequestProperty("Accept", "image/png, image/jpeg, image/webp");
+            connection.setRequestProperty("Authorization", "Bearer " + token);
+            int status = connection.getResponseCode();
+            if (status == 401 || status == 403) token = null;
+            if (status != 200) throw new Rejected(status);
+            long declared = connection.getContentLengthLong();
+            if (declared > MAX_IMAGE_BYTES) throw new IOException("Image too large");
+            MessageDigest digest;
+            try {
+                digest = MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException impossible) {
+                throw new IOException("SHA-256 unavailable", impossible);
+            }
+            try (InputStream input = connection.getInputStream()) {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream(
+                        declared > 0 ? (int) declared : 8192);
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (bytes.size() + count > MAX_IMAGE_BYTES) throw new IOException("Image too large");
+                    digest.update(buffer, 0, count);
+                    bytes.write(buffer, 0, count);
+                }
+                byte[] data = bytes.toByteArray();
+                if (data.length == 0) throw new IOException("Empty image");
+                StringBuilder hex = new StringBuilder(64);
+                for (byte b : digest.digest()) {
+                    hex.append(Character.forDigit((b >> 4) & 0xf, 16));
+                    hex.append(Character.forDigit(b & 0xf, 16));
+                }
+                if (!MessageDigest.isEqual(hex.toString().getBytes(StandardCharsets.US_ASCII),
+                        sha256.getBytes(StandardCharsets.US_ASCII))) {
+                    throw new IOException("Image hash mismatch");
+                }
+                return data;
+            }
+        } finally {
+            connection.disconnect();
+        }
     }
 
     private JSONObject request(String method, String route, JSONObject body)

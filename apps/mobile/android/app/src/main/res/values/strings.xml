@@ -52,4 +52,23 @@
     <string name="connection_failed">无法确认连接，请检查服务地址和电脑端口。</string>
     <string name="no_reply">未收到电脑确认，正在尝试重新读取。请核对结果后再操作。</string>
     <string name="disconnected_locally">手机已断开。电脑端未确认，请关闭电脑端服务以结束会话。</string>
+    <string name="nav_projects">项目</string>
+    <string name="nav_pair">电脑配对</string>
+    <string name="nav_settings">设置</string>
+    <string name="scan_pair">扫码配对</string>
+    <string name="or_manual">或手动输入</string>
+    <string name="toggle_code_desc">显示或隐藏配对码</string>
+    <string name="settings_title">设置</string>
+    <string name="settings_intro">管理手机与电脑的连接，保持应用为最新版本。</string>
+    <string name="settings_connection">连接管理</string>
+    <string name="settings_pair_title">电脑配对</string>
+    <string name="settings_pair_sub">输入电脑地址和配对码，或扫码连接</string>
+    <string name="settings_status_label">当前连接</string>
+    <string name="settings_status_none">尚未连接电脑。配对成功后，此处会显示电脑地址。</string>
+    <string name="settings_qr_help">配对二维码在电脑端 Entwurf 的「设置」中查看。打开后用手机点「扫码配对」扫描，即可自动填入地址和配对码。</string>
+    <string name="settings_about">版本与更新</string>
+    <string name="settings_version_label">当前版本</string>
+    <string name="settings_version_unknown" translatable="false">—</string>
+    <string name="settings_update_title">检查更新</string>
+    <string name="settings_update_sub">获取 GitHub 上的最新版本</string>
 </resources>

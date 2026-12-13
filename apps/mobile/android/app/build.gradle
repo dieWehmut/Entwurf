@@ -12,8 +12,8 @@ android {
         applicationId 'dev.entwurf.mobile'
         minSdk 24
         targetSdk 36
-        versionCode 10002
-        versionName '1.0.2'
+        versionCode 10003
+        versionName '1.0.3'
         buildConfigField 'boolean', 'TRUSTED_LAN', 'false'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
@@ -74,6 +74,8 @@ androidComponents {
 }
 
 dependencies {
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+    implementation 'com.google.zxing:core:3.5.3'
     implementation 'androidx.activity:activity:1.11.0'
     implementation 'androidx.core:core:1.17.0'
     implementation 'androidx.lifecycle:lifecycle-viewmodel:2.6.2'

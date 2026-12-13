@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="scan_cancelled">扫码已取消或无法使用相机，也可以手动输入。</string>
+    <string name="invalid_scan">二维码无效或已过期。请在电脑 Entwurf 设置里获取新码。</string>
+    <string name="confirm_address">已读取二维码。请核对电脑地址，再点「配对并查看项目」。</string>
+    <string name="conceal_pin">隐藏配对码</string>
+    <string name="reveal_pin">显示配对码</string>
+    <string name="pair_first">先配对电脑，即可查看保存在电脑上的项目。</string>
+    <string name="scan_instruction">扫描电脑 Entwurf 设置里的配对二维码</string>
+    <string name="current_computer">当前连接　%1$s\n\n切换电脑会断开当前会话。重新连接时需要新的配对码。</string>
+    <string name="switch_computer">断开并重新配对</string>
+    <string name="preview_image">任务生成图片，点按切换全屏</string>
+    <string name="loading_image">正在读取电脑上的图片…</string>
+    <string name="preview_failed">图片暂时不可用，请刷新重试。</string>
+    <string name="preview_ready">%1$d × %2$d　·　点按图片全屏查看</string>
+</resources>

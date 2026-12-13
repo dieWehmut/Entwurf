@@ -127,6 +127,29 @@ public final class MobileViewModel extends AndroidViewModel {
         return new Page(gateway.projects(), null, null);
     }
 
+    void home() {
+        if (state.getValue().page != PAIR) submit(this::projects);
+    }
+
+    void preview(Page current, androidx.core.util.Consumer<android.graphics.Bitmap> result) {
+        JSONObject image = current.task.optJSONObject("image");
+        if (image == null) return;
+        worker.execute(() -> {
+            android.graphics.Bitmap bitmap = null;
+            try {
+                if (gateway != null && gateway.timeLeft() > 0) {
+                    bitmap = gateway.preview(current.key(), current.task.getString("id"), image.getString("sha256"));
+                }
+            } catch (Exception ignored) {
+                // Images are optional. A failed preview must leave the task usable.
+            }
+            android.graphics.Bitmap finalImage = bitmap;
+            main.post(() -> {
+                if (!worker.isShutdown() && state.getValue().page == current) result.accept(finalImage);
+            });
+        });
+    }
+
     void createProject(String name) {
         submit(() -> new Page(null, gateway.createProject(name), null));
     }

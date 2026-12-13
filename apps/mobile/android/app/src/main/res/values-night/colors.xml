@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Night palette: violet-charcoal paper, lifted surfaces, lilac accent. -->
+    <color name="paper">#15131A</color>
+    <color name="surface">#1F1C26</color>
+    <color name="ink">#EDEAF4</color>
+    <color name="muted">#A29CAF</color>
+    <color name="hint">#7C7689</color>
+    <color name="line">#2E2A38</color>
+    <color name="line_strong">#3A3547</color>
+    <color name="accent">#B9A0F6</color>
+    <color name="accent_soft">#2B2440</color>
+    <color name="accent_line">#4A3F68</color>
+    <color name="accent_ripple">#4DB9A0F6</color>
+    <color name="on_accent">#2A1745</color>
+    <color name="success">#86D7A9</color>
+    <color name="danger">#F2B8B5</color>
+    <color name="danger_soft">#2E1E22</color>
+    <color name="danger_line">#5C353C</color>
+</resources>

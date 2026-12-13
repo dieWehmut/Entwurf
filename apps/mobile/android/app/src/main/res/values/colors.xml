@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Paper daylight palette: warm white sheet, deep violet ink, refined violet accent. -->
+    <color name="paper">#FAF9F5</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#221F2A</color>
+    <color name="muted">#6E6879</color>
+    <color name="hint">#8B8595</color>
+    <color name="line">#E7E3DA</color>
+    <color name="line_strong">#D8D3C9</color>
+    <color name="accent">#6C3FC5</color>
+    <color name="accent_soft">#F0EAFB</color>
+    <color name="accent_line">#DCD0F4</color>
+    <color name="accent_ripple">#336C3FC5</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="success">#1E7A4C</color>
+    <color name="danger">#A3202A</color>
+    <color name="danger_soft">#FBEFEE</color>
+    <color name="danger_line">#EFD3D1</color>
+</resources>
