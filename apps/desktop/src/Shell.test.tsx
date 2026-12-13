@@ -162,3 +162,18 @@ it('searches settings content across categories, handles no results and clears w
   await user.click(screen.getByRole('button', { name: '保存 OCR 设置' }));
   expect(call).toHaveBeenCalledWith('save_settings', { ocrLanguages: 'eng' });
 });
+
+it('cycles title menus through disabled groups and returns focus on Escape', async () => {
+  const { user } = mount();
+  await screen.findByLabelText('当前任务');
+  screen.getByRole('button', { name: '文件' }).focus();
+  await user.keyboard('{ArrowDown}');
+  expect(screen.getByRole('menuitem', { name: '新建项目' })).toHaveFocus();
+  await user.keyboard('{ArrowRight}');
+  expect(screen.getByRole('button', { name: '编辑' })).toHaveFocus();
+  await user.keyboard('{ArrowRight}{End}');
+  expect(screen.getByRole('menuitem', { name: '结果' })).toHaveFocus();
+  await user.keyboard('{ArrowRight}{ArrowRight}{ArrowLeft}{Escape}');
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '帮助' })).toHaveFocus();
+});

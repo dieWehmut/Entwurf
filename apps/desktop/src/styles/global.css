@@ -673,10 +673,40 @@ summary { cursor: pointer; }
 .titlebar-button:disabled { opacity: .3; }
 .titlebar-menus { display: flex; margin-left: 7px; height: 100%; align-items: center; }
 .titlebar-menu { position: relative; }
-.titlebar-menu-trigger { border: 0; border-radius: 4px; background: transparent; padding: 4px 10px; color: var(--text-soft); font-size: 12px; line-height: 20px; }
-.titlebar-popover { position: absolute; z-index: 35; top: calc(100% + 3px); left: 0; min-width: 190px; padding: 5px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-solid); box-shadow: var(--shadow); }
-.titlebar-popover button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 4px; background: transparent; color: var(--text); text-align: left; font-size: 12px; }
+.titlebar-menu-trigger { border: 0; border-radius: 7px; background: transparent; padding: 4px 10px; color: var(--text-soft); font-size: 12px; line-height: 20px; }
+.titlebar-menu-trigger { transition: background-color .13s ease, color .13s ease; }
+.titlebar-popover {
+  position: absolute; z-index: 35; top: calc(100% + 4px); left: 0;
+  min-width: 204px; max-height: calc(100dvh - var(--titlebar-height) - 16px);
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding: 5px; border: 1px solid var(--border-strong); border-radius: 12px;
+  background: var(--surface-solid); box-shadow: 0 4px 10px #00000009, 0 14px 34px #00000019;
+  transform-origin: top left; animation: show-titlebar-menu .16s cubic-bezier(.2,.75,.28,1);
+}
+.titlebar-popover button {
+  display: block; width: 100%; padding: 8px 11px; min-height: 34px; border: 0;
+  border-radius: 7px; background: transparent; color: var(--text); text-align: left;
+  font-size: 13px; transition: background-color .12s ease;
+}
 .titlebar-popover button:hover:not(:disabled), .titlebar-popover button:focus-visible { background: var(--accent-wash); }
+.titlebar-popover button:focus-visible { outline-offset: -2px; }
+.titlebar-popover button:disabled { color: var(--muted); opacity: .62; }
+.titlebar-popover button:active:not(:disabled) { background: var(--surface-raised); }
+:is(.workspace-toolbar, .field, .settings-group, .settings-mobile-nav) select:not(:disabled) {
+  cursor: pointer; transition: box-shadow .16s ease, border-color .16s ease;
+}
+:is(.workspace-toolbar, .field, .settings-group, .settings-mobile-nav) select:hover:not(:disabled) { border-color: var(--muted); }
+:is(.workspace-toolbar, .field, .settings-group, .settings-mobile-nav) select:focus-visible { box-shadow: 0 0 0 3px var(--accent-wash); }
+@keyframes show-titlebar-menu {
+  from { transform: translateY(-4px) scale(.985); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .titlebar-popover, .titlebar-menu-trigger, .titlebar-popover button,
+  :is(.workspace-toolbar, .field, .settings-group, .settings-mobile-nav) select:not(:disabled) {
+    animation: none; transition: none;
+  }
+}
 .titlebar-drag { flex: 1; align-self: stretch; display: flex; align-items: center; justify-content: center; min-width: 0; color: var(--muted); font-size: 11px; padding: 0 16px; }
 .titlebar-drag span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 450px; }
 .window-controls { display: flex; align-self: stretch; }

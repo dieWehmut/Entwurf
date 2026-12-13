@@ -22,7 +22,8 @@ export function Titlebar(props: Props) {
   const closeHelp = () => { setHelp(false); requestAnimationFrame(() => helpReturn.current?.focus()); };
   useEffect(() => {
     if (!menu) return;
-    root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    const first = root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+    (first ?? trigger.current)?.focus();
     const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setMenu(null); };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
@@ -66,9 +67,23 @@ export function Titlebar(props: Props) {
     ],
   };
   return <><div className="titlebar" ref={root} onKeyDown={event => {
-    if (event.key === "Escape") { event.preventDefault(); closeMenu(); }
+    if (menu && event.key === "Escape") { event.preventDefault(); closeMenu(); return; }
+    if (menu && event.key === "Tab") { setMenu(null); return; }
+    if (menu && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      const names = Object.keys(entries) as Menu[];
+      const offset = event.key === "ArrowLeft" ? -1 : 1;
+      const index = (names.indexOf(menu) + offset + names.length) % names.length;
+      const next = root.current?.querySelectorAll<HTMLButtonElement>(".titlebar-menu-trigger")[index];
+      if (next) {
+        event.preventDefault();
+        trigger.current = next;
+        setMenu(names[index]);
+      }
+      return;
+    }
     if (menu && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
       const items = [...(root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+      if (!items.length) return;
       const index = items.indexOf(document.activeElement as HTMLButtonElement);
       const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
       event.preventDefault(); items[next]?.focus();
@@ -78,7 +93,14 @@ export function Titlebar(props: Props) {
     <button className="titlebar-button" aria-label="后退" disabled={props.busy || !props.canBack} onClick={props.onBack}><Icons.back size={17} /></button>
     <button className="titlebar-button" aria-label="前进" disabled={props.busy || !props.canForward} onClick={props.onForward}><Icons.forward size={17} /></button>
     <div className="titlebar-menus">{(Object.keys(entries) as Menu[]).map(name => <div className="titlebar-menu" key={name}>
-      <button className="titlebar-menu-trigger" aria-haspopup="menu" aria-expanded={menu === name} onClick={event => { trigger.current = event.currentTarget; setMenu(menu === name ? null : name); }}>{name}</button>
+      <button className="titlebar-menu-trigger" aria-haspopup="menu" aria-expanded={menu === name}
+        onKeyDown={event => {
+          if (!menu && event.key === "ArrowDown") {
+            event.preventDefault();
+            trigger.current = event.currentTarget;
+            setMenu(name);
+          }
+        }} onClick={event => { trigger.current = event.currentTarget; setMenu(menu === name ? null : name); }}>{name}</button>
       {menu === name && <div className="titlebar-popover" role="menu" aria-label={`${name}菜单`}>{entries[name].map(entry => <button role="menuitem" key={entry.label} disabled={entry.disabled} onClick={() => { closeMenu(); entry.action(); }}>{entry.label}</button>)}</div>}
     </div>)}</div>
     <div className="titlebar-drag" data-tauri-drag-region={props.native ? "" : undefined}><span data-tauri-drag-region={props.native ? "" : undefined}>{props.projectName}</span></div>
