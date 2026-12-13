@@ -23,6 +23,35 @@ android {
     }
 }
 
+// Android matches host suffixes, not CIDR. In debug, admit the numeric final
+// octets without enabling cleartext for arbitrary domains. Gateway must still
+// validate the entire IPv4 address and reject public IPs before any request.
+abstract class GenerateDebugNetworkConfig extends DefaultTask {
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    @TaskAction
+    void generate() {
+        def config = outputDirectory.file('xml/network_security_config.xml').get().asFile
+        config.parentFile.mkdirs()
+        def suffixes = (0..255).collect { "        <domain includeSubdomains=\"true\">$it</domain>" }
+        config.setText("""<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+${suffixes.join('\n')}
+    </domain-config>
+</network-security-config>
+""", 'UTF-8')
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType('debug')) { variant ->
+        def config = tasks.register('generateDebugNetworkConfig', GenerateDebugNetworkConfig)
+        variant.sources.res.addGeneratedSourceDirectory(config) { it.outputDirectory }
+    }
+}
+
 dependencies {
     implementation 'androidx.activity:activity:1.11.0'
     implementation 'androidx.core:core:1.17.0'

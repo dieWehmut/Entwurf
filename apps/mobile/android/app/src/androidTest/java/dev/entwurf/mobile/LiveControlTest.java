@@ -2,6 +2,7 @@ package dev.entwurf.mobile;
 
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.security.NetworkSecurityPolicy;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -13,10 +14,13 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.net.MalformedURLException;
+import java.net.URL;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -56,9 +60,13 @@ public class LiveControlTest {
     }
 
     @Test
-    public void pairCreateAndReopen() {
+    public void pairCreateAndReopen() throws MalformedURLException {
         Bundle arguments = InstrumentationRegistry.getArguments();
         String gateway = arguments.getString("gateway", "http://10.0.2.2:48124");
+        String host = new URL(Gateway.normalizeOrigin(gateway)).getHost();
+        NetworkSecurityPolicy policy = NetworkSecurityPolicy.getInstance();
+        assertTrue("Android blocks HTTP to " + host, policy.isCleartextTrafficPermitted(host));
+        assertFalse("Unexpected HTTP access to domains", policy.isCleartextTrafficPermitted("example.org"));
         String code = arguments.getString("code", "");
         assertTrue("Supply a fresh six-digit code via -e code", code.matches("[0-9]{6}"));
         String project = "手机验收 " + System.currentTimeMillis();
