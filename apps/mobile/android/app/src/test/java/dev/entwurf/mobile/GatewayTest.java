@@ -21,14 +21,14 @@ import static org.junit.Assume.assumeNotNull;
 
 public class GatewayTest {
     @Test
-    public void keepsUsbAndEmulatorAddressesInBothBuilds() {
+    public void keepsUsbAndEmulatorAddressesInEveryBuild() {
         assertEquals("http://127.0.0.1:48124", Gateway.normalizeOrigin("127.0.0.1"));
         assertEquals("http://127.0.0.1:9090", Gateway.normalizeOrigin(" http://localhost:9090/ "));
         assertEquals("http://10.0.2.2:48124", Gateway.normalizeOrigin("http://10.0.2.2:48124"));
     }
 
     @Test
-    public void acceptsOnlyDebugLanAddressesAndFillsInDefaults() {
+    public void privateAddressesRequireLanOrDebugAndFillInDefaults() {
         String[][] cases = {
                 {"10.23.45.67", "http://10.23.45.67:48124"},
                 {"http://10.255.255.254:48124", "http://10.255.255.254:48124"},
@@ -38,7 +38,7 @@ public class GatewayTest {
                 {"192.168.255.1:65535", "http://192.168.255.1:65535"},
         };
         for (String[] example : cases) {
-            if (BuildConfig.DEBUG) {
+            if ("debug".equals(BuildConfig.BUILD_TYPE) || "lan".equals(BuildConfig.BUILD_TYPE)) {
                 assertEquals(example[1], Gateway.normalizeOrigin(example[0]));
             } else {
                 assertThrows(IllegalArgumentException.class, () -> Gateway.normalizeOrigin(example[0]));

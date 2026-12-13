@@ -52,7 +52,7 @@ final class Gateway {
     // here before constructing any URL, without resolving DNS or accepting octal.
     private static boolean allowedHost(String host) {
         if (host.equals("127.0.0.1") || host.equals("10.0.2.2")) return true;
-        if (!BuildConfig.DEBUG) return false;
+        if (!BuildConfig.TRUSTED_LAN) return false;
         String[] parts = host.split("\\.");
         for (String part : parts) {
             if ((part.length() > 1 && part.startsWith("0")) || Integer.parseInt(part) > 255) {

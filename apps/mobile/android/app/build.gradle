@@ -12,9 +12,28 @@ android {
         applicationId 'dev.entwurf.mobile'
         minSdk 24
         targetSdk 36
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 10001
+        versionName '1.0.1'
+        buildConfigField 'boolean', 'TRUSTED_LAN', 'false'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+
+    buildTypes {
+        debug {
+            buildConfigField 'boolean', 'TRUSTED_LAN', 'true'
+        }
+        lan {
+            initWith release
+            debuggable false
+            signingConfig null
+            matchingFallbacks = ['release']
+            buildConfigField 'boolean', 'TRUSTED_LAN', 'true'
+        }
+    }
+
+    sourceSets {
+        debug.res.srcDir 'src/trusted/res'
+        lan.res.srcDir 'src/trusted/res'
     }
 
     compileOptions {
@@ -23,10 +42,10 @@ android {
     }
 }
 
-// Android matches host suffixes, not CIDR. In debug, admit the numeric final
+// Android matches host suffixes, not CIDR. In debug and lan, admit the numeric final
 // octets without enabling cleartext for arbitrary domains. Gateway must still
 // validate the entire IPv4 address and reject public IPs before any request.
-abstract class GenerateDebugNetworkConfig extends DefaultTask {
+abstract class GenerateLanNetworkConfig extends DefaultTask {
     @OutputDirectory
     abstract DirectoryProperty getOutputDirectory()
 
@@ -46,9 +65,11 @@ ${suffixes.join('\n')}
 }
 
 androidComponents {
-    onVariants(selector().withBuildType('debug')) { variant ->
-        def config = tasks.register('generateDebugNetworkConfig', GenerateDebugNetworkConfig)
-        variant.sources.res.addGeneratedSourceDirectory(config) { it.outputDirectory }
+    ['debug', 'lan'].each { type ->
+        onVariants(selector().withBuildType(type)) { variant ->
+            def config = tasks.register("generate${type.capitalize()}NetworkConfig", GenerateLanNetworkConfig)
+            variant.sources.res.addGeneratedSourceDirectory(config) { it.outputDirectory }
+        }
     }
 }
 
