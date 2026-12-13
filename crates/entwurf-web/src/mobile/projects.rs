@@ -9,12 +9,15 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, StatusCode>;
+
+const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 
 pub struct Projects {
     root: PathBuf,
@@ -89,18 +92,48 @@ fn summary(folder: &Path, project: &Project) -> Value {
     })
 }
 
-fn task_summary(task: &Task) -> Value {
-    json!({
+fn task_summary(task: &Task, project: &Project) -> Value {
+    let mut value = json!({
         "id": task.id, "title": task.title, "chapter": task.chapter,
         "state": task.state, "versionCount": task.versions.len(),
         "updatedAt": task.updated_at
-    })
+    });
+    // Only content identity is public; stored paths never leave the desktop.
+    if let Some(image) = project
+        .generated_images
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .find(|image| image.task_id == task.id)
+    {
+        value["image"] = json!({
+            "sha256": image.sha256, "mimeType": image.mime_type,
+            "width": image.width, "height": image.height
+        });
+    }
+    value
 }
 
 fn detail(folder: &Path, project: &Project) -> Value {
     let mut value = summary(folder, project);
-    value["tasks"] = Value::Array(project.tasks.iter().map(task_summary).collect());
+    value["tasks"] = Value::Array(
+        project
+            .tasks
+            .iter()
+            .map(|task| task_summary(task, project))
+            .collect(),
+    );
     value
+}
+
+fn mime_matches_bytes(mime: &str, bytes: &[u8]) -> bool {
+    match mime {
+        "image/png" => bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
+        "image/jpeg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+        "image/webp" => bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        _ => false,
+    }
 }
 
 fn label(text: &str) -> Result<&str> {
@@ -195,14 +228,14 @@ impl Projects {
             .as_deref()
             .and_then(|id| ws.project().task(id))
             .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
-        Ok(task_summary(task))
+        Ok(task_summary(task, ws.project()))
     }
 
     pub fn task(&self, key: &str, id: &str) -> Result<Value> {
         let ws = self.open(key)?;
         let project = ws.project();
         let task = project.task(id).ok_or(StatusCode::NOT_FOUND)?;
-        let mut value = task_summary(task);
+        let mut value = task_summary(task, project);
         value["createdAt"] = json!(task.created_at);
         if let Some(ir) = project.current_ir(id) {
             value["knowledge"] = json!({
@@ -210,5 +243,71 @@ impl Projects {
             });
         }
         Ok(value)
+    }
+
+    // Read-only delivery of the task's latest retained illustration. The JSON
+    // stored_path is never trusted; only generated/<sha256> inside the checked
+    // project folder is read, and nothing about failures is logged.
+    pub fn task_image(&self, key: &str, id: &str) -> Result<(String, Vec<u8>)> {
+        let ws = self.open(key)?;
+        let project = ws.project();
+        project.task(id).ok_or(StatusCode::NOT_FOUND)?;
+        let image = project
+            .generated_images
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .find(|image| image.task_id == id)
+            .ok_or(StatusCode::NOT_FOUND)?;
+        if image.sha256.len() != 64
+            || !image
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || image.byte_len == 0
+            || image.byte_len > MAX_IMAGE_BYTES
+            || !matches!(
+                image.mime_type.as_str(),
+                "image/png" | "image/jpeg" | "image/webp"
+            )
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let directory = ws.root().join("generated");
+        if !directory.exists() {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        check_dir(&directory).map_err(|_| StatusCode::FORBIDDEN)?;
+        let path = directory.join(&image.sha256);
+        let meta = checked_metadata(&path).map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::FORBIDDEN
+            }
+        })?;
+        if !meta.is_file()
+            || meta.len() != image.byte_len
+            || fs::canonicalize(&path).map_err(|_| StatusCode::FORBIDDEN)? != path
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let file = fs::File::open(&path).map_err(|_| StatusCode::FORBIDDEN)?;
+        let opened = file.metadata().map_err(|_| StatusCode::FORBIDDEN)?;
+        if !opened.is_file() || opened.len() != image.byte_len {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_IMAGE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| StatusCode::FORBIDDEN)?;
+        if bytes.len() as u64 != image.byte_len
+            || format!("{:x}", Sha256::digest(&bytes)) != image.sha256
+            || !mime_matches_bytes(&image.mime_type, &bytes)
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok((image.mime_type.clone(), bytes))
     }
 }

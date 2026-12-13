@@ -3,6 +3,7 @@ use entwurf_core::workspace::Workspace;
 use reqwest::{Client, RequestBuilder};
 use std::{
     fs,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
@@ -263,4 +264,313 @@ fn rejects_symlinked_projects_and_nested_storage() {
         Err(StatusCode::FORBIDDEN)
     );
     assert_eq!(store.list().unwrap()["projects"], json!([]));
+}
+
+// Real 1x1 PNGs; equal length so tampering tests can swap them byte-for-byte.
+const PNG_A: [u8; 69] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
+    0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 218, 99, 56, 33, 167, 1, 0, 2,
+    192, 1, 15, 228, 189, 82, 21, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+const PNG_B: [u8; 69] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
+    0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 218, 99, 144, 179, 57, 1, 0, 1,
+    158, 1, 35, 47, 220, 12, 187, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+
+struct Images {
+    server: Loopback,
+    token: String,
+    key: String,
+    folder: PathBuf,
+    task: String,
+    plain: String,
+}
+
+impl Images {
+    async fn start() -> Self {
+        let server = Loopback::start().await;
+        let token = server.token().await;
+        let created = ok(server
+            .client
+            .post(format!("{}/projects", server.base))
+            .bearer_auth(&token)
+            .json(&json!({"name":"illustrated"})))
+        .await;
+        let key = created["key"].as_str().unwrap().to_owned();
+        let folder = server
+            .dir
+            .path()
+            .join("projects")
+            .join(created["folder"].as_str().unwrap());
+        let create_task = |title: &str| {
+            server
+                .client
+                .post(format!("{}/projects/{key}/tasks", server.base))
+                .bearer_auth(&token)
+                .json(&json!({"title":title}))
+        };
+        let illustrated = ok(create_task("illustrated")).await["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let plain = ok(create_task("plain")).await["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        Self {
+            server,
+            token,
+            key,
+            folder,
+            task: illustrated,
+            plain,
+        }
+    }
+
+    fn get(&self, id: &str) -> RequestBuilder {
+        self.server
+            .client
+            .get(format!(
+                "{}/projects/{}/tasks/{id}/image",
+                self.server.base, self.key
+            ))
+            .bearer_auth(&self.token)
+    }
+
+    fn task_json(&self, id: &str) -> RequestBuilder {
+        self.server
+            .client
+            .get(format!(
+                "{}/projects/{}/tasks/{id}",
+                self.server.base, self.key
+            ))
+            .bearer_auth(&self.token)
+    }
+
+    // Retain an image through the real desktop API so records, files and
+    // versions match production exactly.
+    fn import(&self, id: &str, run: &str, bytes: &[u8]) {
+        let mut ws = Workspace::open(&self.folder).unwrap();
+        if ws.project().task(id).unwrap().current_version.is_none() {
+            let source = self.folder.join(format!("evidence-{id}.md"));
+            fs::write(&source, "# Evidence\n\nA source statement.").unwrap();
+            ws.import_sources(
+                id,
+                &[source],
+                &entwurf_core::ingest::IngestOptions::standard(),
+            )
+            .unwrap();
+        }
+        let base = ws.project().task(id).unwrap().current_version.clone().unwrap();
+        ws.import_generated_image(
+            id,
+            &base,
+            run,
+            &"a".repeat(64),
+            bytes,
+            &entwurf_core::ingest::hash_bytes(bytes),
+            "image/png",
+        )
+        .unwrap();
+    }
+
+    fn stored(&self, bytes: &[u8]) -> PathBuf {
+        self.folder
+            .join("generated")
+            .join(entwurf_core::ingest::hash_bytes(bytes))
+    }
+}
+
+#[tokio::test]
+async fn image_endpoint_serves_latest_bytes_and_pathless_metadata() {
+    let fixture = Images::start().await;
+    let before = ok(fixture.task_json(&fixture.task)).await;
+    assert!(before.get("image").is_none());
+    rejected(fixture.get(&fixture.task), StatusCode::NOT_FOUND).await;
+    rejected(fixture.get(&fixture.plain), StatusCode::NOT_FOUND).await;
+    rejected(fixture.get("missing-task"), StatusCode::NOT_FOUND).await;
+
+    fixture.import(&fixture.task, "run-a", &PNG_A);
+    fixture.import(&fixture.task, "run-b", &PNG_B);
+
+    let expected = json!({
+        "sha256": entwurf_core::ingest::hash_bytes(&PNG_B),
+        "mimeType": "image/png", "width": 1, "height": 1
+    });
+    let detail = ok(fixture.task_json(&fixture.task)).await;
+    assert_eq!(detail["image"], expected);
+    let body = detail.to_string();
+    assert!(!body.contains("stored"));
+    assert!(!body.contains(fixture.folder.to_str().unwrap()));
+    let project = ok(fixture
+        .server
+        .client
+        .get(format!("{}/projects/{}", fixture.server.base, fixture.key))
+        .bearer_auth(&fixture.token))
+    .await;
+    let tasks = project["tasks"].as_array().unwrap();
+    let illustrated = tasks.iter().find(|t| t["id"] == json!(fixture.task)).unwrap();
+    assert_eq!(illustrated["image"], expected);
+    let plain = tasks.iter().find(|t| t["id"] == json!(fixture.plain)).unwrap();
+    assert!(plain.get("image").is_none());
+
+    for _ in 0..2 {
+        let response = fixture.get(&fixture.task).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(response.bytes().await.unwrap().as_ref(), PNG_B);
+    }
+    rejected(fixture.get(&fixture.plain), StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn image_endpoint_stays_behind_the_pairing_guard() {
+    let fixture = Images::start().await;
+    fixture.import(&fixture.task, "run-a", &PNG_A);
+    let url = format!(
+        "{}/projects/{}/tasks/{}/image",
+        fixture.server.base, fixture.key, fixture.task
+    );
+    rejected(fixture.server.client.get(&url), StatusCode::UNAUTHORIZED).await;
+    rejected(
+        fixture.server.client.get(&url).bearer_auth("wrong"),
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    rejected(
+        fixture
+            .server
+            .client
+            .get(format!("{url}?token={}", fixture.token))
+            .bearer_auth(&fixture.token),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    rejected(
+        fixture
+            .server
+            .client
+            .get(&url)
+            .bearer_auth(&fixture.token)
+            .header(header::ORIGIN, "http://evil.example"),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn image_endpoint_rejects_links_tampering_and_missing_files() {
+    use std::os::unix::fs::symlink;
+    // A symlinked image file is refused even when its target bytes are valid.
+    let fixture = Images::start().await;
+    fixture.import(&fixture.task, "run-a", &PNG_A);
+    let outside = fixture.server.dir.path().join("outside.png");
+    fs::write(&outside, PNG_A).unwrap();
+    let stored = fixture.stored(&PNG_A);
+    fs::remove_file(&stored).unwrap();
+    symlink(&outside, &stored).unwrap();
+    rejected(fixture.get(&fixture.task), StatusCode::FORBIDDEN).await;
+
+    // A symlinked generated directory is refused as well.
+    let fixture = Images::start().await;
+    fixture.import(&fixture.task, "run-a", &PNG_A);
+    let generated = fixture.folder.join("generated");
+    let moved = fixture.server.dir.path().join("moved-generated");
+    fs::rename(&generated, &moved).unwrap();
+    symlink(&moved, &generated).unwrap();
+    rejected(fixture.get(&fixture.task), StatusCode::FORBIDDEN).await;
+
+    // Hard links out of the project are refused.
+    let fixture = Images::start().await;
+    fixture.import(&fixture.task, "run-a", &PNG_A);
+    fs::hard_link(
+        fixture.stored(&PNG_A),
+        fixture.server.dir.path().join("hard.png"),
+    )
+    .unwrap();
+    rejected(fixture.get(&fixture.task), StatusCode::FORBIDDEN).await;
+
+    // Same-size content swaps fail the SHA-256 check.
+    let fixture = Images::start().await;
+    fixture.import(&fixture.task, "run-a", &PNG_A);
+    fs::write(fixture.stored(&PNG_A), PNG_B).unwrap();
+    rejected(fixture.get(&fixture.task), StatusCode::FORBIDDEN).await;
+
+    // Size drift is refused before reading.
+    let fixture = Images::start().await;
+    fixture.import(&fixture.task, "run-a", &PNG_A);
+    let mut grown = PNG_A.to_vec();
+    grown.push(0);
+    fs::write(fixture.stored(&PNG_A), grown).unwrap();
+    rejected(fixture.get(&fixture.task), StatusCode::FORBIDDEN).await;
+
+    // A recorded image whose file vanished is a plain 404.
+    let fixture = Images::start().await;
+    fixture.import(&fixture.task, "run-a", &PNG_A);
+    fs::remove_file(fixture.stored(&PNG_A)).unwrap();
+    rejected(fixture.get(&fixture.task), StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn image_endpoint_ignores_json_stored_path_and_checks_mime() {
+    use entwurf_core::{project::GeneratedImage, storage::ProjectPaths};
+    let fixture = Images::start().await;
+    let mut ws = Workspace::open(&fixture.folder).unwrap();
+    for id in [&fixture.task, &fixture.plain] {
+        let source = fixture.folder.join(format!("evidence-{id}.md"));
+        fs::write(&source, "# Evidence\n\nA source statement.").unwrap();
+        ws.import_sources(id, &[source], &entwurf_core::ingest::IngestOptions::standard())
+            .unwrap();
+    }
+    let mut project = ws.project().clone();
+    let now = project.updated_at;
+    let outside = fixture.server.dir.path().join("outside.png");
+    fs::write(&outside, PNG_B).unwrap();
+    let record = |task: &str, bytes: &[u8], mime: &str, stored: String| GeneratedImage {
+        id: format!("img-{task}"),
+        run_id: format!("run-{task}"),
+        task_id: task.to_owned(),
+        base_version_id: project.task(task).unwrap().current_version.clone().unwrap(),
+        prompt_sha256: "a".repeat(64),
+        sha256: entwurf_core::ingest::hash_bytes(bytes),
+        mime_type: mime.to_owned(),
+        stored_path: stored,
+        byte_len: bytes.len() as u64,
+        width: 1,
+        height: 1,
+        created_at: now,
+        origin: "chatgpt_ui".to_owned(),
+    };
+    project.generated_images = Some(vec![
+        // stored_path points at a different, real file; only generated/<sha>
+        // inside the project may ever be served.
+        record(
+            &fixture.task,
+            &PNG_A,
+            "image/png",
+            outside.to_string_lossy().into_owned(),
+        ),
+        // Declared MIME must match the retained bytes.
+        record(
+            &fixture.plain,
+            &PNG_B,
+            "image/jpeg",
+            "/nonexistent/ignored.png".to_owned(),
+        ),
+    ]);
+    entwurf_core::storage::save_project(&ProjectPaths::new(fixture.folder.clone()), &project)
+        .unwrap();
+    fs::create_dir_all(fixture.folder.join("generated")).unwrap();
+    fs::write(fixture.stored(&PNG_A), PNG_A).unwrap();
+    fs::write(fixture.stored(&PNG_B), PNG_B).unwrap();
+
+    let response = fixture.get(&fixture.task).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap().as_ref(), PNG_A);
+    assert_eq!(fs::read(&outside).unwrap(), PNG_B);
+    rejected(fixture.get(&fixture.plain), StatusCode::FORBIDDEN).await;
 }

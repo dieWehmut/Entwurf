@@ -132,6 +132,29 @@ async fn task(State(gateway): State<Gateway>, Path((key, id)): Path<(String, Str
     gateway.run(move |p| p.task(&key, &id)).await
 }
 
+// Raw bytes of the task's latest retained illustration, behind the same guard.
+async fn task_image(
+    State(gateway): State<Gateway>,
+    Path((key, id)): Path<(String, String)>,
+) -> Response {
+    let projects = gateway.projects.clone().lock_owned().await;
+    match tokio::task::spawn_blocking(move || projects.task_image(&key, &id)).await {
+        Ok(Ok((mime, bytes))) => (
+            [
+                (header::CONTENT_TYPE, mime),
+                (
+                    header::HeaderName::from_static("x-content-type-options"),
+                    "nosniff".to_owned(),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Ok(Err(status)) => status.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
 fn router(port: u16, projects: Projects) -> (String, Router) {
     let (code, session) = Session::start();
     let gateway = Gateway {
@@ -146,6 +169,7 @@ fn router(port: u16, projects: Projects) -> (String, Router) {
         .route("/v1/projects/{key}", get(project))
         .route("/v1/projects/{key}/tasks", post(create_task))
         .route("/v1/projects/{key}/tasks/{id}", get(task))
+        .route("/v1/projects/{key}/tasks/{id}/image", get(task_image))
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn_with_state(gateway.clone(), guard))
         .with_state(gateway);
