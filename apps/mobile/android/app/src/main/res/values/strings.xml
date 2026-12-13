@@ -11,6 +11,13 @@
     <string name="code_hint">6 位数字配对码</string>
     <string name="pair">配对并查看项目</string>
     <string name="pair_help">USB 转发填 127.0.0.1，模拟器可填 10.0.2.2。\n\n配对码 5 分钟内有效，只能使用一次。会话只保存在内存中。重启电脑端服务可获取新码。</string>
+    <string name="check_update">检查更新</string>
+    <string name="discover">发现电脑</string>
+    <string name="discovering">正在查找运行 Entwurf 的电脑…</string>
+    <string name="no_devices">未发现电脑。可直接配对，或填入电脑的内网 IP 后再点「发现电脑」。</string>
+    <string name="discovery_error">查找失败，请检查网络或直接填写电脑地址配对。</string>
+    <string name="select_device">发现 %1$d 台电脑。请核对 IP，点选后再输入配对码。</string>
+    <string name="device_info">%1$s　·　%2$s</string>
     <string name="refresh">刷新</string>
     <string name="disconnect">断开</string>
     <string name="back_projects">‹　全部项目</string>

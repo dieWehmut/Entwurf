@@ -1,6 +1,9 @@
 package dev.entwurf.mobile;
 
+import android.content.ContextWrapper;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -19,6 +22,12 @@ import androidx.lifecycle.ViewModelProvider;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import dev.diewehmut.companion.DeviceDiscovery;
+import dev.diewehmut.companion.GithubUpdater;
 import dev.entwurf.mobile.MobileViewModel.Page;
 import dev.entwurf.mobile.MobileViewModel.Screen;
 
@@ -26,7 +35,10 @@ public final class MainActivity extends ComponentActivity {
     private MobileViewModel model;
     private Page page;
     private EditText address, code, name, chapter;
-    private LinearLayout rows;
+    private LinearLayout rows, devices;
+    private final ExecutorService discovery = Executors.newSingleThreadExecutor();
+    private Future<?> search;
+    private int generation;
 
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override
@@ -51,8 +63,18 @@ public final class MainActivity extends ComponentActivity {
         name = findViewById(R.id.name);
         chapter = findViewById(R.id.chapter);
         rows = findViewById(R.id.rows);
+        devices = findViewById(R.id.devices);
         model = new ViewModelProvider(this).get(MobileViewModel.class);
         getOnBackPressedDispatcher().addCallback(this, back);
+        findViewById(R.id.update).setOnClickListener(view -> GithubUpdater.check(this, "Entwurf"));
+        findViewById(R.id.discover).setOnClickListener(view -> discover(address.getText().toString()));
+        address.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (code.length() != 0) code.setText("");
+            }
+        });
         findViewById(R.id.back).setOnClickListener(view -> model.back(page));
         findViewById(R.id.refresh).setOnClickListener(view -> model.refresh(page));
         findViewById(R.id.disconnect).setOnClickListener(view -> model.disconnect());
@@ -65,6 +87,94 @@ public final class MainActivity extends ComponentActivity {
             });
         }
         model.state().observe(this, this::render);
+    }
+
+    private void discover(String hint) {
+        if (!BuildConfig.TRUSTED_LAN || page.screen != Screen.PAIR) return;
+        cancelSearch();
+        final int round = generation;
+        text(R.id.discovery_status).setText(R.string.discovering);
+        search = discovery.submit(() -> {
+            try {
+                JSONArray found = hint.isEmpty() ? DeviceDiscovery.find(this, "Entwurf", "")
+                        : DeviceDiscovery.find(this, "Entwurf", hint);
+                if (!Thread.currentThread().isInterrupted() && !hint.isEmpty()) {
+                    retryRoutedHint(found, hint);
+                }
+                runOnUiThread(() -> showDevices(round, found));
+            } catch (Exception failure) {
+                runOnUiThread(() -> showDevices(round, null));
+            }
+        });
+    }
+
+    // A Wi-Fi-bound UDP send may succeed while bypassing the VPN subnet route.
+    // Retry a missing private IP on the OS default route, keeping the shared protocol.
+    private void retryRoutedHint(JSONArray found, String hint) throws Exception {
+        String target;
+        try {
+            target = Gateway.normalizeOrigin(hint);
+        } catch (IllegalArgumentException invalid) {
+            return;
+        }
+        if (target.startsWith("http://127.0.0.1:")) return;
+        for (int i = 0; i < found.length(); i++) {
+            if (target.equals(found.getJSONObject(i).optString("address"))) return;
+        }
+        ContextWrapper routed = new ContextWrapper(this) {
+            @Override public Object getSystemService(String name) {
+                return CONNECTIVITY_SERVICE.equals(name) ? null : super.getSystemService(name);
+            }
+        };
+        JSONArray replies = DeviceDiscovery.find(routed, "Entwurf", hint);
+        for (int i = 0; i < replies.length(); i++) {
+            JSONObject reply = replies.getJSONObject(i);
+            if (target.equals(reply.optString("address"))) found.put(reply);
+        }
+    }
+
+    private void showDevices(int round, JSONArray found) {
+        if (round != generation || isFinishing() || isDestroyed()) return;
+        for (int i = 0; found != null && i < found.length(); i++) {
+            JSONObject device = found.optJSONObject(i);
+            if (device == null) continue;
+            String origin;
+            try {
+                origin = Gateway.normalizeOrigin(device.optString("address"));
+            } catch (IllegalArgumentException invalid) {
+                continue;
+            }
+            View row = getLayoutInflater().inflate(R.layout.row, devices, false);
+            ((TextView) row.findViewById(R.id.row_name)).setText(device.optString("name"));
+            ((TextView) row.findViewById(R.id.row_meta)).setText(getString(
+                    R.string.device_info, device.optString("network"), origin));
+            row.setEnabled(address.isEnabled());
+            row.setOnClickListener(v -> {
+                if (page.screen != Screen.PAIR || !address.isEnabled()) return;
+                code.setText("");
+                address.setText(origin);
+                code.requestFocus();
+                findViewById(R.id.scroll).scrollTo(0, 0);
+            });
+            devices.addView(row);
+        }
+        int count = devices.getChildCount();
+        text(R.id.discovery_status).setText(found == null ? getString(R.string.discovery_error)
+                : count == 0 ? getString(R.string.no_devices) : getString(R.string.select_device, count));
+    }
+
+    private void cancelSearch() {
+        generation++;
+        if (search != null) search.cancel(true);
+        search = null;
+        devices.removeAllViews();
+    }
+
+    @Override
+    protected void onDestroy() {
+        cancelSearch();
+        discovery.shutdownNow();
+        super.onDestroy();
     }
 
     private void submit() {
@@ -110,13 +220,16 @@ public final class MainActivity extends ComponentActivity {
             findViewById(R.id.scroll).scrollTo(0, 0);
         }
         findViewById(R.id.progress).setVisibility(state.busy ? View.VISIBLE : View.INVISIBLE);
-        for (int id : new int[]{R.id.submit, R.id.refresh, R.id.back, R.id.disconnect,
+        for (int id : new int[]{R.id.submit, R.id.refresh, R.id.back, R.id.disconnect, R.id.discover,
                 R.id.gateway, R.id.code, R.id.name, R.id.chapter}) {
             findViewById(id).setEnabled(!state.busy);
         }
-        for (int i = 0; i < rows.getChildCount(); i++) {
-            rows.getChildAt(i).setEnabled(!state.busy);
+        for (LinearLayout list : new LinearLayout[]{rows, devices}) {
+            for (int i = 0; i < list.getChildCount(); i++) {
+                list.getChildAt(i).setEnabled(!state.busy);
+            }
         }
+        if (!state.busy && page.screen == Screen.PAIR && search == null) discover("");
     }
 
     private void showPage() {
@@ -126,8 +239,9 @@ public final class MainActivity extends ComponentActivity {
         boolean task = page.screen == Screen.TASK;
         visible(R.id.pair_form, pairing);
         visible(R.id.help, pairing);
-        visible(R.id.refresh, !pairing);
-        visible(R.id.disconnect, !pairing);
+        visible(R.id.discovery, pairing && BuildConfig.TRUSTED_LAN);
+        if (!pairing) cancelSearch();
+        visible(R.id.session_actions, !pairing);
         visible(R.id.back, project || task);
         visible(R.id.create_form, project || projects);
         visible(R.id.chapter, project);
