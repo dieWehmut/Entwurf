@@ -83,3 +83,7 @@ adb -s $Serial shell am instrument -w -e gateway $Gateway -e code $Code -e class
 项目名、任务标题、章节最长 120 个字符。服务端为新项目保留独立的 UUID 目录，只接受已发现或刚创建的项目标识。访问前检查目录和文件，拒绝符号链接、Windows 重解析点、硬链接文件和特殊文件。请选择当前用户独占的可信目录。检查与核心打开文件之间存在时间窗口，无法防御另一个本机进程同时替换文件或挂载点。
 
 接口不提供任意文件读取、删除、来源导入、导出或自动化操作。单次请求体上限 4 KiB，手机端响应上限 2 MiB。列表没有分页，适合小型项目目录。
+
+## 模拟器联调记录
+
+2026-12-13 在 Windows Android SDK 的 API 37 模拟器安装 debug APK 与测试 APK，通过 `adb reverse tcp:48124 tcp:48124` 连接 WSL 的 `entwurf-mobile`。使用新的空根目录，`LiveControlTest` 通过 1 项。Activity 重建后仍能打开同一任务。电脑端另以只读方式从项目的 SQLite 数据库核对了「抛物线与焦点」和「第二章」。本次未覆盖实体手机或桌面窗口并发编辑。测试后执行 `adb reverse --remove tcp:48124` 并停止临时服务。
