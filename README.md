@@ -22,6 +22,10 @@ Windows 版启动后会显示 Entwurf 系统托盘图标。点击最小化后，
 
 项目目录保存原始资料副本、SQLite、恢复镜像、不可变版本和导出文件，备份时请复制整个目录。应用本地运行且无遥测；「设置」中的脱敏诊断只在主动导出时写入所选本地文件。
 
+## Android 手机控制
+
+[Entwurf 手机端](apps/mobile/README.md) 通过一次性短码与独立的电脑服务配对，可以在指定目录内列出、创建和查看项目、任务及章节。项目由桌面共用的 Rust 核心保存。在桌面选择「文件 → 打开项目」，打开手机显示的项目子目录即可继续编辑。服务仅监听本机回环，支持模拟器宿主地址和本机端口转发。
+
 ## 网页与图片生成
 
 安装版启动后，本机 WebUI 位于 `http://127.0.0.1:48123/`。GitHub Pages 地址为 [dieWehmut.github.io/Entwurf](https://diewehmut.github.io/Entwurf/)；浏览器数据库按网站和浏览器隔离，不会自动与桌面项目同步。网页构建、存储和部署说明见 [共享网页工作区](docs/development/web.md)。
@@ -69,6 +73,8 @@ Rust 核心测试可独立运行 `cargo test --locked -p entwurf-core -p entwurf
 | 路径 | 职责 |
 | --- | --- |
 | `apps/desktop` | React/Vite 前端与 Tauri 壳 |
+| `apps/mobile/android` | 独立 Java 手机端与联调测试 |
+| `crates/entwurf-web/src/mobile` | 电脑回环服务 `entwurf-mobile` |
 | `crates` | Rust 解析、IR、存储、编译和验证；内部开发工具 |
 | `packages/contracts` | JSON Schema 与共享契约 |
 | `sidecars/gpt-bridge` | 随包交付的 Windows UI Automation 适配器与独立结构化规划检测 |

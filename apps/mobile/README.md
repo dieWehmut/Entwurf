@@ -1,0 +1,85 @@
+# Entwurf 手机控制
+
+在手机上配对、列出项目、新建项目、查看项目任务、新建带可选章节的任务、查看状态和版本数。已有知识版本的任务还显示来源、节点和关联数量。所有项目数据由电脑上的 `entwurf-core` 保存，手机不用访问电脑文件系统。
+
+## 在电脑上运行
+
+从仓库根目录执行。需要 Rust stable，Windows 使用 MSVC 工具链。首次构建需准备 Cargo 依赖，已有完整缓存时可加 `--offline`。
+
+```sh
+cargo run --locked -j 1 -p entwurf-web --bin entwurf-mobile -- --root artifacts/mobile-demo --port 48124
+```
+
+- `--root` 必填，指向**项目的父目录**。目录不存在时会创建。示例使用 Git 忽略的验收目录，正式使用请另选私有、可备份的目录。
+- 服务固定绑定 `127.0.0.1`，默认端口为 `48124`。指定 `--port 0` 会自动选择空闲端口。终端输出 `Gateway` 和 `Pairing code`。按 Ctrl+C 结束。
+- 一次启动只允许一次配对。6 位短码有效 5 分钟，连续 5 次失败即失效。会话有效 1 小时。断开、过期、手机进程退出或换机后，重启服务获取新码。不要把短码或请求头写进日志、截图或工单。
+- 如从 WSL 运行，先确认模拟器宿主机可通过回环访问该端口。也可直接在宿主机运行相同的 Rust 命令。不要把监听地址改成公网或局域网地址。
+
+## 构建和使用 Android 客户端
+
+独立 Java 工程位于 `apps/mobile/android`，包名 `dev.entwurf.mobile`。使用 Gradle 8.14.3、Android Gradle Plugin 8.13.0、JDK 17 或 21，安装 Android SDK Platform 36。最低 API 24，目标 API 36。无需启动 WebUI、Tauri 或图片生成服务。
+
+在 Windows 主控的 PowerShell 中从仓库根目录执行以下命令。Linux 下可使用同目录的 `./gradlew`。
+
+```powershell
+Set-Location apps/mobile/android
+.\gradlew.bat --max-workers=1 :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+打开 Entwurf。模拟器默认服务地址为 `http://10.0.2.2:48124`。已有同端口本机转发时使用 `http://127.0.0.1:48124`。输入短码配对后，选择项目或填写项目名并创建。在项目中填写任务标题、可选章节，创建后查看任务 ID 和状态。点击「刷新」读取电脑上的变更。
+
+手机上显示的「电脑目录」是工作根目录下的项目子目录。桌面端选择「文件 → 打开项目」，打开这个子目录，核对同名项目和任务。桌面已打开的项目需要重新打开才能载入外部更改。请避免两个入口同时编辑同一项目。若网络中断，先刷新确认写入结果，再决定是否重新提交。
+
+## 无设备自测
+
+以下命令从仓库根目录运行。第一组在随机回环端口测试鉴权、短码失效、路径限制、并发写入、原生持久化和桌面核心重开。构建服务后，第二组用手机端的同一份 Java HTTP 客户端启动真实子进程并往返读写。
+
+```sh
+cargo test --locked -j 1 -p entwurf-web --bin entwurf-mobile -- --test-threads=1
+cargo build --locked -j 1 -p entwurf-web --bin entwurf-mobile
+
+ENTWURF_MOBILE_BIN="$PWD/target/debug/entwurf-mobile" \
+  apps/mobile/android/gradlew -p apps/mobile/android --max-workers=1 \
+  :app:compileDebugAndroidTestJavaWithJavac :app:lintDebug :app:testDebugUnitTest --rerun
+```
+
+`ENTWURF_MOBILE_BIN` 填当前系统上构建的二进制绝对路径。Windows 文件名为 `entwurf-mobile.exe`。省略该环境变量时会跳过 JVM 真实回环用例，仍会测试地址和短码格式。JVM 回环用例把项目留在 `app/build/loopback-*` 供检查。自测不需要模拟器、账号或付费服务。
+
+## Windows 主控联调
+
+以下命令仅供主控在已启动的 API 37 模拟器上使用。工作目录为 `apps/mobile/android`。将示例序列号替换为该模拟器的实际值。先安装，再在另一终端启动电脑服务，以免短码过期。
+
+```powershell
+$Serial = 'emulator-5554'
+adb -s $Serial install -r .\app\build\outputs\apk\debug\app-debug.apk
+adb -s $Serial install -r .\app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk
+```
+
+准备专用工作根目录。联调用例会消耗短码，并在该目录内保留一个名称以「手机验收」开头的真实项目。手动配对和自动联调各需要一次单独的服务启动。
+
+```powershell
+$Gateway = 'http://10.0.2.2:48124'
+$Code = Read-Host '输入本次 6 位短码'
+adb -s $Serial shell am instrument -w -e gateway $Gateway -e code $Code -e class dev.entwurf.mobile.LiveControlTest dev.entwurf.mobile.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+预期输出 `OK (1 test)`。用例操作真实 Activity，创建项目和「第二章」的任务「抛物线与焦点」，重建 Activity，从项目列表重新进入并核对同一任务 ID、章节及草稿状态，最后断开会话。电脑目录应含 `entwurf-<UUID>/project.sqlite3` 和 `project.json`。用桌面端打开这个子目录继续验收。
+
+## 访问边界与接口
+
+电脑端入口为 [src/mobile/main.rs](../../crates/entwurf-web/src/mobile/main.rs)。短码仅用于 `POST /v1/pair`，请求体为 `{"code":"六位数字"}`。其余请求使用 `Authorization: Bearer <token>`。客户端只在内存中持有令牌，服务仅保存令牌摘要。没有请求日志。服务拒绝带 Origin、未允许的 Host 或查询参数的请求。HTTP 仅用于可信本机链路，手机端禁用代理、缓存和重定向。
+
+| 请求 | 作用 |
+| --- | --- |
+| `GET /v1/projects` | 刷新父目录下的原生项目，返回 `projects` 列表 |
+| `POST /v1/projects` | 提交 `{"name":"几何"}`，返回项目和服务分配的 `key`、`folder` |
+| `GET /v1/projects/{key}` | 从原生工作区加载项目和 `tasks` |
+| `POST /v1/projects/{key}/tasks` | 提交 `{"title":"三角形","chapter":"第一章"}`，返回新任务，章节可省略 |
+| `GET /v1/projects/{key}/tasks/{id}` | 查看任务及当前知识版本的统计 |
+| `DELETE /v1/session` | 撤销本次会话 |
+
+列表只发现直接子目录中有有效 `project.json` 的项目。列表读取经核心校验的恢复镜像，打开与写入使用 `Workspace::open`、`Workspace::create` 和 `Workspace::create_task`。打开已有项目时核心可能修复镜像。仅剩 SQLite 的项目可先用桌面打开以恢复镜像。
+
+项目名、任务标题、章节最长 120 个字符。服务端为新项目保留独立的 UUID 目录，只接受已发现或刚创建的项目标识。访问前检查目录和文件，拒绝符号链接、Windows 重解析点、硬链接文件和特殊文件。请选择当前用户独占的可信目录。检查与核心打开文件之间存在时间窗口，无法防御另一个本机进程同时替换文件或挂载点。
+
+接口不提供任意文件读取、删除、来源导入、导出或自动化操作。单次请求体上限 4 KiB，手机端响应上限 2 MiB。列表没有分页，适合小型项目目录。
