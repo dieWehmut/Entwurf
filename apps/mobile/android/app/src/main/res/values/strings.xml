@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Entwurf</string>
+    <string name="chevron" translatable="false">›</string>
     <string name="pair_title">与电脑配对</string>
     <string name="pair_intro">在电脑上启动 Entwurf 手机服务，输入终端显示的 6 位配对码。</string>
     <string name="gateway_label">服务地址</string>

@@ -13,6 +13,6 @@
             android:textSize="14sp" android:layout_marginTop="3dp" />
     </LinearLayout>
     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:layout_marginStart="12dp" android:text="›" android:textSize="24sp"
+        android:layout_marginStart="12dp" android:text="@string/chevron" android:textSize="24sp"
         android:importantForAccessibility="no" android:textColor="@color/accent" />
 </LinearLayout>

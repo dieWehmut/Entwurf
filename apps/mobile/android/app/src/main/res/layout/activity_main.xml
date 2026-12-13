@@ -36,6 +36,7 @@
                 <TextView style="@style/Label" android:text="@string/gateway_label"
                     android:labelFor="@+id/gateway" />
                 <EditText android:id="@id/gateway" style="@style/Input" android:inputType="textUri"
+                    android:importantForAutofill="no"
                     android:text="@string/gateway_default" android:imeOptions="actionNext" />
                 <TextView style="@style/Label" android:text="@string/code_label"
                     android:labelFor="@+id/code" />
@@ -45,9 +46,12 @@
             </LinearLayout>
             <LinearLayout android:id="@+id/create_form" android:orientation="vertical"
                 android:layout_width="match_parent" android:layout_height="wrap_content">
-                <TextView android:id="@+id/name_label" style="@style/Label" android:labelFor="@+id/name" />
-                <EditText android:id="@id/name" style="@style/Input" android:inputType="text" />
+                <TextView android:id="@+id/name_label" style="@style/Label"
+                    android:text="@string/project_name" android:labelFor="@+id/name" />
+                <EditText android:id="@id/name" style="@style/Input" android:inputType="text"
+                    android:importantForAutofill="no" />
                 <EditText android:id="@+id/chapter" style="@style/Input" android:inputType="text"
+                    android:importantForAutofill="no"
                     android:hint="@string/chapter" android:imeOptions="actionDone" />
             </LinearLayout>
             <Button android:id="@+id/submit" android:layout_width="match_parent"

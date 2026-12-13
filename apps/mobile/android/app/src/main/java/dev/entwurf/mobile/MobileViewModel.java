@@ -139,6 +139,9 @@ public final class MobileViewModel extends ViewModel {
             } catch (IOException | JSONException failure) {
                 error = gateway == null ? R.string.connection_failed : R.string.no_reply;
             }
+            if (gateway == null && previous.page != PAIR && error != R.string.expired) {
+                error = R.string.disconnected_locally;
+            }
             // A successful pairing has already consumed the code even if the
             // first project listing fails. Keep the session and offer refresh.
             Page page = gateway == null ? PAIR : previous.page == PAIR
