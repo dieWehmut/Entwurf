@@ -113,6 +113,10 @@ impl Workspace {
     pub fn root(&self) -> &Path {
         &self.paths.root
     }
+    /// Borrow the current native project without materializing previews or handoffs.
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
     fn current(&self, task_id: &str) -> Result<&TaskVersion> {
         let task = self
             .project

@@ -1494,6 +1494,7 @@ dependencies = [
  "tower",
  "tower-http",
  "uuid",
+ "winapi-util",
 ]
 
 [[package]]

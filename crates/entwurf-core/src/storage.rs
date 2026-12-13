@@ -364,7 +364,9 @@ fn persist(connection: &mut Connection, paths: &ProjectPaths, project: &Project)
     write_atomic(&paths.project_file(), &data)
 }
 
-fn read_project_mirror(paths: &ProjectPaths) -> Result<Option<Project>> {
+/// Validate the portable snapshot for directory listings without creating a lock,
+/// migrating SQLite or repairing files. Reopen the workspace before any edits.
+pub fn read_project_mirror(paths: &ProjectPaths) -> Result<Option<Project>> {
     if !fs::exists(paths.project_file()) {
         return Ok(None);
     }
