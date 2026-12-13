@@ -14,6 +14,9 @@ import java.nio.file.Path;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -117,7 +120,10 @@ public class GatewayTest {
             Gateway gateway = Gateway.pair(address, code);
             assertEquals(401, assertThrows(Gateway.Rejected.class,
                     () -> Gateway.pair(address, code)).status);
-            assertEquals(0, gateway.projects().length());
+            SecretKey keyForTest = KeyGenerator.getInstance("AES").generateKey();
+            Gateway restored = SessionStore.open(keyForTest, SessionStore.seal(keyForTest, gateway));
+            assertEquals(Gateway.normalizeOrigin(address), restored.origin());
+            assertEquals(0, restored.projects().length());
             JSONObject project = gateway.createProject("函数图像");
             String key = project.getString("key");
             assertEquals(key, gateway.projects().getJSONObject(0).getString("key"));
@@ -130,6 +136,8 @@ public class GatewayTest {
             byte[] mirror = Files.readAllBytes(folder.resolve("project.json"));
             assertTrue(new String(mirror, StandardCharsets.UTF_8).contains(id));
             gateway.disconnect();
+            assertEquals(401, assertThrows(Gateway.Rejected.class, restored::projects).status);
+            assertEquals(0, restored.timeLeft());
             assertEquals(401, assertThrows(Gateway.Rejected.class, gateway::projects).status);
         } finally {
             child.destroy();

@@ -21,6 +21,8 @@
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:paddingStart="24dp" android:paddingEnd="24dp"
             android:paddingBottom="36dp" android:paddingTop="8dp">
+            <TextView android:id="@+id/connected_address" style="@style/Body"
+                android:gravity="center" android:visibility="gone" android:textSize="14sp" />
             <LinearLayout android:id="@+id/session_actions" android:orientation="horizontal"
                 android:layout_width="match_parent" android:layout_height="wrap_content">
                 <Button android:id="@+id/refresh" style="@style/Action" android:text="@string/refresh"
@@ -38,13 +40,11 @@
 
             <LinearLayout android:id="@+id/pair_form" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:orientation="vertical">
-                <TextView style="@style/Label" android:text="@string/gateway_label"
-                    android:labelFor="@+id/gateway" />
+                <TextView style="@style/Label" android:text="@string/gateway_label" />
                 <EditText android:id="@+id/gateway" style="@style/Input" android:inputType="textUri"
                     android:importantForAutofill="no" android:hint="@string/gateway_hint"
                     android:text="@string/gateway_default" android:imeOptions="actionNext" />
-                <TextView style="@style/Label" android:text="@string/code_label"
-                    android:labelFor="@+id/code" />
+                <TextView style="@style/Label" android:text="@string/code_label" />
                 <EditText android:id="@+id/code" style="@style/Input" android:inputType="numberPassword"
                     android:importantForAutofill="no" android:maxLength="6" android:saveEnabled="false"
                     android:hint="@string/code_hint" android:imeOptions="actionDone" />

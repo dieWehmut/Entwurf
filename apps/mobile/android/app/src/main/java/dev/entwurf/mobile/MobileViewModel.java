@@ -1,8 +1,12 @@
 package dev.entwurf.mobile;
 
+import android.app.Application;
+import android.os.Handler;
+import android.os.Looper;
+
+import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
-import androidx.lifecycle.ViewModel;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -12,8 +16,8 @@ import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Retains the session through rotation without putting it in a Bundle or preferences. */
-public final class MobileViewModel extends ViewModel {
+/** Serializes session changes and network I/O. Only display state crosses to the UI. */
+public final class MobileViewModel extends AndroidViewModel {
     enum Screen { PAIR, PROJECTS, PROJECT, TASK }
 
     static final class Page {
@@ -33,14 +37,26 @@ public final class MobileViewModel extends ViewModel {
         String key() throws JSONException {
             return project.getString("key");
         }
+
+        // Recovery only has access to the visible page, never a pending write or its payload.
+        Page reload(Gateway gateway) throws IOException, JSONException {
+            return switch (screen) {
+                case PROJECTS -> new Page(gateway.projects(), null, null);
+                case PROJECT -> new Page(null, gateway.project(key()), null);
+                case TASK -> new Page(null, project, gateway.task(key(), task.getString("id")));
+                case PAIR -> this;
+            };
+        }
     }
 
     static final class State {
         final Page page;
         final boolean busy;
         final int error;
+        final String origin;
 
-        State(Page page, boolean busy, int error) {
+        State(Page page, boolean busy, int error, String origin) {
+            this.origin = origin;
             this.page = page;
             this.busy = busy;
             this.error = error;
@@ -53,16 +69,56 @@ public final class MobileViewModel extends ViewModel {
 
     private static final Page PAIR = new Page(null, null, null);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final MutableLiveData<State> state = new MutableLiveData<>(new State(PAIR, false, 0));
+    private final MutableLiveData<State> state = new MutableLiveData<>(new State(PAIR, false, 0, null));
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final SessionStore sessions;
     private Gateway gateway; // Accessed only on the worker.
+    private boolean foreground;
+    private long retryDelay = 4000;
+    private final Runnable retry = () -> refresh(state.getValue().page);
+    private final Runnable expire = () -> {
+        State current = state.getValue();
+        // A busy operation checks expiry again when publishing its result.
+        if (!current.busy && current.page != PAIR) submit(() -> current.page);
+    };
+
+    public MobileViewModel(Application application) {
+        super(application);
+        sessions = new SessionStore(application);
+        submit(() -> {
+            gateway = sessions.load();
+            return gateway == null ? PAIR : projects();
+        });
+    }
+
+    void resume() {
+        foreground = true;
+        main.removeCallbacks(retry);
+        refresh(state.getValue().page);
+    }
+
+    void pause() {
+        foreground = false;
+        main.removeCallbacks(retry);
+    }
+
+    void selectComputer() {
+        State current = state.getValue();
+        if (current.busy || current.page != PAIR) return;
+        worker.execute(sessions::clear);
+        state.setValue(new State(PAIR, false, 0, null));
+    }
 
     LiveData<State> state() {
         return state;
     }
 
     void pair(String address, String code) {
+        if (state.getValue().page != PAIR) return;
         submit(() -> {
+            sessions.clear();
             gateway = Gateway.pair(address, code);
+            sessions.save(gateway);
             return projects();
         });
     }
@@ -91,12 +147,7 @@ public final class MobileViewModel extends ViewModel {
     }
 
     void refresh(Page current) {
-        switch (current.screen) {
-            case PROJECTS -> submit(this::projects);
-            case PROJECT -> submit(() -> new Page(null, gateway.project(current.key()), null));
-            case TASK -> openTask(current, current.task.optString("id"));
-            case PAIR -> { }
-        }
+        if (current != PAIR) submit(() -> current.reload(gateway));
     }
 
     void back(Page current) {
@@ -109,6 +160,7 @@ public final class MobileViewModel extends ViewModel {
 
     void disconnect() {
         submit(() -> {
+            sessions.clear();
             try {
                 gateway.disconnect();
             } finally {
@@ -121,19 +173,24 @@ public final class MobileViewModel extends ViewModel {
     private void submit(Operation operation) {
         State previous = state.getValue();
         if (previous.busy) return;
-        state.setValue(new State(previous.page, true, 0));
+        main.removeCallbacks(retry);
+        state.setValue(new State(previous.page, true, 0, previous.origin));
         worker.execute(() -> {
             int error;
             try {
-                state.postValue(new State(operation.run(), false, 0));
+                publish(operation.run(), 0);
                 return;
             } catch (Gateway.Rejected failure) {
                 error = switch (failure.status) {
-                    case 401 -> gateway == null ? R.string.bad_code : R.string.expired;
-                    case 403, 404, 409 -> R.string.unavailable;
-                    default -> R.string.invalid_input;
+                    case 401, 403 -> gateway == null ? R.string.bad_code : R.string.expired;
+                    case 404, 409 -> R.string.unavailable;
+                    default -> failure.status >= 500 && gateway != null
+                            ? R.string.no_reply : R.string.invalid_input;
                 };
-                if (failure.status == 401) gateway = null;
+                if (failure.status == 401 || failure.status == 403) {
+                    sessions.clear();
+                    gateway = null;
+                }
             } catch (IllegalArgumentException failure) {
                 error = R.string.bad_pairing;
             } catch (IOException | JSONException failure) {
@@ -146,12 +203,37 @@ public final class MobileViewModel extends ViewModel {
             // first project listing fails. Keep the session and offer refresh.
             Page page = gateway == null ? PAIR : previous.page == PAIR
                     ? new Page(new JSONArray(), null, null) : previous.page;
-            state.postValue(new State(page, false, error));
+            publish(page, error);
+        });
+    }
+
+    private void publish(Page page, int error) {
+        long remaining = gateway == null ? 0 : gateway.timeLeft();
+        if (gateway != null && remaining == 0) {
+            sessions.clear();
+            gateway = null;
+            page = PAIR;
+            error = R.string.expired;
+        }
+        State next = new State(page, false, error, gateway == null ? null : gateway.origin());
+        main.post(() -> {
+            if (worker.isShutdown()) return;
+            main.removeCallbacks(expire);
+            if (remaining > 0) main.postDelayed(expire, remaining);
+            state.setValue(next);
+            // Never enqueue the failed operation. Re-read the current page, even after a POST.
+            if (next.error == R.string.no_reply && foreground) {
+                main.postDelayed(retry, retryDelay);
+                retryDelay = Math.min(retryDelay * 2, 30000);
+            } else {
+                retryDelay = 4000;
+            }
         });
     }
 
     @Override
     protected void onCleared() {
+        main.removeCallbacksAndMessages(null);
         worker.shutdown();
     }
 }

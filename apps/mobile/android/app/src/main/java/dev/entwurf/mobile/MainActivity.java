@@ -151,6 +151,7 @@ public final class MainActivity extends ComponentActivity {
             row.setEnabled(address.isEnabled());
             row.setOnClickListener(v -> {
                 if (page.screen != Screen.PAIR || !address.isEnabled()) return;
+                model.selectComputer();
                 code.setText("");
                 address.setText(origin);
                 code.requestFocus();
@@ -168,6 +169,18 @@ public final class MainActivity extends ComponentActivity {
         if (search != null) search.cancel(true);
         search = null;
         devices.removeAllViews();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        model.resume();
+    }
+
+    @Override
+    protected void onPause() {
+        model.pause();
+        super.onPause();
     }
 
     @Override
@@ -214,6 +227,8 @@ public final class MainActivity extends ComponentActivity {
             findViewById(R.id.scroll).scrollTo(0, 0);
         }
         back.setEnabled(state.busy || page.screen == Screen.PROJECT || page.screen == Screen.TASK);
+        visible(R.id.connected_address, state.origin != null);
+        text(R.id.connected_address).setText(state.origin);
         visible(R.id.error, state.error != 0);
         if (state.error != 0) {
             text(R.id.error).setText(state.error);

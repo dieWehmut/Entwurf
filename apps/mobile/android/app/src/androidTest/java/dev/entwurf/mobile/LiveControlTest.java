@@ -76,7 +76,11 @@ public class LiveControlTest {
                 .getTargetContext().getString(R.string.projects_title);
         AtomicReference<String> taskId = new AtomicReference<>();
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            waitForPage(scenario, InstrumentationRegistry.getInstrumentation()
+                    .getTargetContext().getString(R.string.pair_title));
             scenario.onActivity(activity -> {
+                assertTrue(activity.findViewById(R.id.discover).isShown());
+                assertTrue(activity.findViewById(R.id.update).isShown());
                 ((TextView) activity.findViewById(R.id.gateway)).setText(gateway);
                 ((TextView) activity.findViewById(R.id.code)).setText(code);
                 assertTrue(activity.findViewById(R.id.submit).performClick());

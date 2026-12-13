@@ -12,16 +12,20 @@ import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** One in-memory session tied to one validated computer address. Use a worker thread for I/O. */
+/** One session tied to one validated computer address. Use a worker thread for I/O. */
 final class Gateway {
     private static final Pattern ADDRESS = Pattern.compile(
             " *(?:http://)?(localhost|(?:[0-9]{1,3}\\.){3}[0-9]{1,3})(?::([1-9][0-9]{0,4}))?/? *");
     private static final int DEFAULT_PORT = 48124;
     private static final int MAX_BYTES = 2 * 1024 * 1024;
+    private static final long LIFETIME = TimeUnit.HOURS.toMillis(1);
     private final String origin;
+    private final long startedAt;
+    private final long deadlineNanos;
     private String token;
 
     static final class Rejected extends IOException {
@@ -33,8 +37,40 @@ final class Gateway {
         }
     }
 
-    private Gateway(String address) {
+    private Gateway(String address, long startedAt) {
         origin = normalizeOrigin(address);
+        this.startedAt = startedAt;
+        deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(wallTimeLeft());
+    }
+
+    private long wallTimeLeft() {
+        long age = System.currentTimeMillis() - startedAt;
+        return age >= 0 && age < LIFETIME ? LIFETIME - age : 0;
+    }
+
+    long timeLeft() {
+        long remaining = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+        return token == null ? 0 : Math.max(0, Math.min(remaining, wallTimeLeft()));
+    }
+
+    String origin() {
+        return origin;
+    }
+
+    byte[] encodeSession() throws JSONException, Rejected {
+        if (timeLeft() == 0) throw new Rejected(401);
+        return new JSONObject().put("origin", origin).put("token", token).put("startedAt", startedAt)
+                .toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    static Gateway restore(byte[] data) throws JSONException, IOException {
+        JSONObject session = new JSONObject(new String(data, StandardCharsets.UTF_8));
+        String address = session.getString("origin");
+        Gateway gateway = new Gateway(address, session.getLong("startedAt"));
+        gateway.token = session.getString("token");
+        if (!gateway.origin.equals(address) || !gateway.token.matches("[0-9a-f]{64}")
+                || gateway.timeLeft() == 0) throw new Rejected(401);
+        return gateway;
     }
 
     static String normalizeOrigin(String address) {
@@ -66,7 +102,7 @@ final class Gateway {
     }
 
     static Gateway pair(String address, String code) throws IOException, JSONException {
-        Gateway gateway = new Gateway(address);
+        Gateway gateway = new Gateway(address, System.currentTimeMillis());
         if (!code.matches("[0-9]{6}")) throw new IllegalArgumentException("Invalid code");
         JSONObject answer = gateway.request("POST", "/pair", new JSONObject().put("code", code));
         String token = answer.getString("token");
@@ -111,6 +147,11 @@ final class Gateway {
 
     private JSONObject request(String method, String route, JSONObject body)
             throws IOException, JSONException {
+        boolean pairing = route.equals("/pair");
+        if (!pairing && timeLeft() == 0) {
+            token = null;
+            throw new Rejected(401);
+        }
         URL url = new URL(origin + "/v1" + route);
         HttpURLConnection connection = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
         try {
@@ -120,7 +161,7 @@ final class Gateway {
             connection.setReadTimeout(15000);
             connection.setRequestMethod(method);
             connection.setRequestProperty("Accept", "application/json");
-            if (token != null) connection.setRequestProperty("Authorization", "Bearer " + token);
+            if (!pairing) connection.setRequestProperty("Authorization", "Bearer " + token);
             if (body != null) {
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
                 connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -131,6 +172,7 @@ final class Gateway {
                 }
             }
             int status = connection.getResponseCode();
+            if (status == 401 || status == 403) token = null;
             if (status == 204) return new JSONObject();
             if (status != 200) throw new Rejected(status);
             try (InputStream input = connection.getInputStream()) {
