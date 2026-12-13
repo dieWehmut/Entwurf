@@ -4,6 +4,10 @@ android {
     namespace 'dev.entwurf.mobile'
     compileSdk 36
 
+    buildFeatures {
+        buildConfig true
+    }
+
     defaultConfig {
         applicationId 'dev.entwurf.mobile'
         minSdk 24

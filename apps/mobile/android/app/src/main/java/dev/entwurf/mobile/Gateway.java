@@ -15,10 +15,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** One in-memory session tied to one loopback endpoint. Only call on a worker thread. */
+/** One in-memory session tied to one validated computer address. Use a worker thread for I/O. */
 final class Gateway {
-    private static final Pattern LOCAL = Pattern.compile(
-            "http://(127\\.0\\.0\\.1|localhost|10\\.0\\.2\\.2):([1-9][0-9]{0,4})/?");
+    private static final Pattern ADDRESS = Pattern.compile(
+            " *(?:http://)?(localhost|(?:[0-9]{1,3}\\.){3}[0-9]{1,3})(?::([1-9][0-9]{0,4}))?/? *");
+    private static final int DEFAULT_PORT = 48124;
     private static final int MAX_BYTES = 2 * 1024 * 1024;
     private final String origin;
     private String token;
@@ -33,12 +34,35 @@ final class Gateway {
     }
 
     private Gateway(String address) {
-        Matcher match = LOCAL.matcher(address.trim());
-        if (!match.matches() || Integer.parseInt(match.group(2)) > 65535) {
+        origin = normalizeOrigin(address);
+    }
+
+    static String normalizeOrigin(String address) {
+        Matcher match = ADDRESS.matcher(address);
+        if (!match.matches()) throw new IllegalArgumentException("Invalid computer address");
+        String host = "localhost".equals(match.group(1)) ? "127.0.0.1" : match.group(1);
+        int port = match.group(2) == null ? DEFAULT_PORT : Integer.parseInt(match.group(2));
+        if (port > 65535 || !allowedHost(host)) {
             throw new IllegalArgumentException("Invalid local endpoint");
         }
-        String host = "localhost".equals(match.group(1)) ? "127.0.0.1" : match.group(1);
-        origin = "http://" + host + ":" + match.group(2);
+        return "http://" + host + ":" + port;
+    }
+
+    // Android's network security config cannot express CIDR. Check the whole literal
+    // here before constructing any URL, without resolving DNS or accepting octal.
+    private static boolean allowedHost(String host) {
+        if (host.equals("127.0.0.1") || host.equals("10.0.2.2")) return true;
+        if (!BuildConfig.DEBUG) return false;
+        String[] parts = host.split("\\.");
+        for (String part : parts) {
+            if ((part.length() > 1 && part.startsWith("0")) || Integer.parseInt(part) > 255) {
+                return false;
+            }
+        }
+        int second = Integer.parseInt(parts[1]);
+        return parts[0].equals("10")
+                || (parts[0].equals("172") && second >= 16 && second <= 31)
+                || (parts[0].equals("192") && second == 168);
     }
 
     static Gateway pair(String address, String code) throws IOException, JSONException {
