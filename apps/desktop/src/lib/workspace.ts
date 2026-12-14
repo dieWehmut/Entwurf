@@ -41,6 +41,9 @@ export interface Commands {
   create_project: [{ root: string; name: string }, WorkspaceSnapshot];
   load_existing_project: [{ root: string }, WorkspaceSnapshot];
   create_task: [{ title: string; chapter?: string }, WorkspaceSnapshot];
+  discard_uploads: [{ paths: string[] }, null];
+  ensure_note_project: [undefined, WorkspaceSnapshot];
+  import_note_text: [TaskArgs & { text: string }, WorkspaceSnapshot];
   import_sources: [TaskArgs & { paths: string[] }, WorkspaceSnapshot];
   import_ir: [TaskArgs & { baseVersionId: string | null; json: string }, WorkspaceSnapshot];
   import_style_images: [{ paths: string[] }, WorkspaceSnapshot];
@@ -59,7 +62,7 @@ export interface Commands {
   export_current: [TaskArgs & { outputDir?: string }, WorkspaceSnapshot];
   export_diagnostics: [undefined, string | null];
   choose_directory: [undefined | { purpose: "create" | "open"; name?: string }, string | null];
-  choose_sources: [undefined, string[]];
+  choose_sources: [undefined | { files: File[] }, string[]];
   choose_result_file: [undefined, string | null];
   choose_ir_file: [undefined, string | null];
   copy_prompt: [TaskArgs, null];

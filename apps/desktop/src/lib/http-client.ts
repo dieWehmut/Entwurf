@@ -50,12 +50,27 @@ export function createHttpClient(initial: Capabilities & { session_token: string
       case "choose_directory": return `/projects/${crypto.randomUUID()}`;
       case "choose_ir_file": case "choose_result_file": return chooseJson();
       case "choose_sources": {
-        const files = await chooseFiles(sourceAccept, true);
+        const files = (args as Commands["choose_sources"][0])?.files ?? await chooseFiles(sourceAccept, true);
         if (!files.length) return [];
         if (files.some(file => file.size > 32 * 1024 * 1024)) throw new Error("每个资料文件不得超过 32 MiB。");
         const body = new FormData(); for (const file of files) body.append("files", file);
         const result = await request("/api/uploads", { method: "POST", body }) as { path: string }[];
         return result.map(file => file.path);
+      }
+      case "import_note_text": {
+        const { taskId, text } = args as Commands["import_note_text"][0];
+        const bytes = new TextEncoder().encode(text);
+        if (!text.trim() || text.includes("\0") || bytes.length > 128 * 1024) throw new Error("笔记正文须为非空文本，且不超过 128 KiB。");
+        const body = new FormData();
+        body.append("files", new File([bytes], "笔记内容.md", { type: "text/markdown" }));
+        const staged = await request("/api/uploads", { method: "POST", body }) as { path: string }[];
+        const paths = staged.map(file => file.path);
+        try {
+          if (paths.length !== 1 || !paths[0]) throw new Error("暂存笔记失败。");
+          return await command("import_sources", { taskId, paths });
+        } finally {
+          if (paths.length) await command("discard_uploads", { paths });
+        }
       }
       case "copy_prompt": {
         const snapshot = await command("workspace_snapshot", args) as WorkspaceSnapshot;

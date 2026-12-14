@@ -1,7 +1,7 @@
 import type { Commands, WorkspaceClient, WorkspaceSnapshot } from "./workspace";
 import { chooseFiles, chooseJson, download, sourceAccept } from "./web-files";
 
-type Request = { type: "call"; command: string; args?: unknown; cleanupPaths?: string[]; files?: { path: string; bytes: Uint8Array }[] } | { type: "upload"; files: { path: string; bytes: Uint8Array }[] } | { type: "read"; path: string } | { type: "artifact" | "generated_image"; args: unknown };
+type Request = { type: "call"; command: string; args?: unknown; cleanupPaths?: string[]; files?: { path: string; bytes: Uint8Array }[] } | { type: "upload"; cleanupPaths?: string[]; files: { path: string; bytes: Uint8Array }[] } | { type: "read"; path: string } | { type: "artifact" | "generated_image"; args: unknown };
 export function createBrowserClient(): WorkspaceClient {
   const worker = new Worker(new URL("./browser-worker.ts", import.meta.url), { type: "module" });
   let sequence = 0;
@@ -38,8 +38,13 @@ export function createBrowserClient(): WorkspaceClient {
         return { version: "0.1.0", platform: "浏览器 / WebAssembly", runtime: "browser", storage: "indexeddb", tesseract_available: true, ocr_languages: ["chi_sim", "eng"], automation_enabled: false, bridge_status: "not_connected", bridge_detail: "项目与资料保存在此浏览器。PDF 解析及中英文 OCR 由页面随附组件在本机执行；图片生成的连接与运行状态见任务页。" };
       }
       case "choose_directory": return `/projects/${crypto.randomUUID()}`;
+      case "discard_uploads": {
+        const { paths } = args as Commands["discard_uploads"][0];
+        const cleanupPaths = paths.filter(path => selectedFiles.delete(path));
+        return request({ type: "upload", files: [], cleanupPaths });
+      }
       case "choose_sources": {
-        const selected = await chooseFiles(sourceAccept, true);
+        const selected = (args as Commands["choose_sources"][0])?.files ?? await chooseFiles(sourceAccept, true);
         if (!selected.length) return [];
         if (selected.some(file => file.size > 32 * 1024 * 1024)) throw new Error("每个资料文件不得超过 32 MiB。");
         const token = crypto.randomUUID();
@@ -47,6 +52,13 @@ export function createBrowserClient(): WorkspaceClient {
         await request({ type: "upload", files });
         files.forEach((file, index) => selectedFiles.set(file.path, selected[index]));
         return files.map(file => file.path);
+      }
+      case "import_note_text": {
+        const { taskId, text } = args as Commands["import_note_text"][0];
+        const bytes = new TextEncoder().encode(text);
+        if (!text.trim() || text.includes("\0") || bytes.length > 128 * 1024) throw new Error("笔记正文须为非空文本，且不超过 128 KiB。");
+        const path = `/uploads/${crypto.randomUUID()}/笔记内容.md`;
+        return request({ type: "call", command: "import_sources", args: { taskId, paths: [path] }, files: [{ path, bytes }], cleanupPaths: [path] });
       }
       case "import_sources": {
         const { paths, taskId } = args as Commands["import_sources"][0];

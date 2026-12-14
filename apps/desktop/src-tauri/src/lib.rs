@@ -167,6 +167,57 @@ async fn open_workspace(
     .await
 }
 #[tauri::command]
+async fn ensure_note_project(app: tauri::AppHandle) -> Result<WorkspaceSnapshot, String> {
+    let owner = app.clone();
+    state_call(app, move |state| {
+        if let Some(workspace) = state.as_mut() {
+            return workspace.snapshot(None).map_err(|error| error.to_string());
+        }
+        let root = owner
+            .path()
+            .app_local_data_dir()
+            .map_err(|error| error.to_string())?
+            .join("QuickNotes");
+        let paths = entwurf_core::storage::ProjectPaths::new(&root);
+        let workspace = if paths.database_file().exists() || paths.project_file().exists() {
+            Workspace::open(&root)
+        } else {
+            Workspace::create(&root, "快速笔记")
+        }
+        .map_err(|error| error.to_string())?;
+        let snapshot = workspace.snapshot(None).map_err(|error| error.to_string())?;
+        remember(&owner, &snapshot.root)?;
+        *state = Some(workspace);
+        Ok(snapshot)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn import_note_text(
+    app: tauri::AppHandle,
+    task_id: String,
+    text: String,
+) -> Result<WorkspaceSnapshot, String> {
+    if text.trim().is_empty() || text.len() > 128 * 1024 || text.contains('\0') {
+        return Err("笔记正文须为非空文本，且不超过 128 KiB。".into());
+    }
+    let options = ingestion_options(&app)?;
+    state_call(app, move |state| {
+        let workspace = state.as_mut().ok_or("no project is open")?;
+        // A TempDir guard also removes the input on write/ingest errors. The
+        // workspace owns its own content-addressed copy after ingestion.
+        let temporary = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let source = temporary.path().join("笔记内容.md");
+        std::fs::write(&source, text.as_bytes()).map_err(|error| error.to_string())?;
+        workspace
+            .import_sources(&task_id, &[source], &options)
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn create_project(
     app: tauri::AppHandle,
     root: String,
@@ -669,6 +720,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             open_workspace,
+            ensure_note_project,
+            import_note_text,
             create_project,
             load_existing_project,
             workspace_snapshot,
