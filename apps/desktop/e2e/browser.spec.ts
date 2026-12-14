@@ -82,7 +82,7 @@ test("two tabs keep their active projects separate while sharing the database", 
   await other.goto("./"); await createProject(other, "项目 B");
   await createTask(page, "只属于 A");
   await createTask(other, "只属于 B");
-  await nav(page, "项目"); await nav(other, "项目");
+  // The compact note home hides the workspace toolbar. Refresh on the task’s source page.
   await page.getByRole("button", { name: "刷新工作区" }).click();
   await other.getByRole("button", { name: "刷新工作区" }).click();
   await expect(page.getByLabel("当前任务")).toContainText("只属于 A");
@@ -176,7 +176,7 @@ test("settings categories preserve OCR drafts and save real browser preferences 
   await page.getByLabel("界面主题", { exact: true }).selectOption("light");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByLabel("设置分类", { exact: true }).selectOption("storage");
-  await expect(page.getByRole("link", { name: "网页依赖清单", exact: true })).toHaveAttribute("href", "/Entwurf/licenses/dependency-inventory.json");
+  await expect(page.getByRole("link", { name: "网页依赖清单", exact: true })).toHaveAttribute("href", new URL("licenses/dependency-inventory.json", page.url()).pathname);
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await nav(page, "项目");
   await expect(page.getByRole("heading", { name: "今天想画什么笔记？", exact: true })).toBeInViewport();

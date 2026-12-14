@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-for (const scenario of ["success", "corrupt", "stale", "reject", "paused", "unknown"] as const) test(`automation recovery ${scenario}: real persistence and bounded retries`, async ({ page }) => {
+for (const scenario of ["note", "success", "corrupt", "stale", "reject", "paused", "unknown"] as const) test(`automation recovery ${scenario}: real persistence and bounded retries`, async ({ page }) => {
   const pageErrors: string[] = [];
   if (scenario === "stale") {
     page.on("pageerror", error => pageErrors.push(error.message));
@@ -24,6 +24,7 @@ for (const scenario of ["success", "corrupt", "stale", "reject", "paused", "unkn
       starts++; const body = route.request().postDataJSON();
       if(scenario === "reject") return route.fulfill({status:409,headers,contentType:"application/json",body:JSON.stringify({error:"run_active"})});
       job = { ...body, prompt_sha256: createHash("sha256").update(body.prompt).digest("hex"), phase: scenario === "paused" ? "paused" : "generating", reason: "本地测试等待" };
+      if (scenario === "note") job = { ...job, phase: "awaiting_import", sha256: sha, mime_type: "image/png" };
       if(scenario === "unknown") return route.abort("failed");
       return json(job);
     }
@@ -48,6 +49,47 @@ for (const scenario of ["success", "corrupt", "stale", "reject", "paused", "unkn
     return route.fulfill({ status: 404, headers });
   });
   await page.goto("./");
+  if (scenario === "note") {
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const editor = page.getByLabel("笔记内容", { exact: true });
+    await expect(editor).toBeVisible();
+    await expect(page.getByLabel("项目名称", { exact: true })).not.toBeVisible();
+    await button("添加资料").click();
+    const picking = page.waitForEvent("filechooser");
+    await button("添加本地文件").click();
+    await (await picking).setFiles({ name: "月相.md", mimeType: "text/markdown", buffer: Buffer.from("# 月相\n\n月球反射太阳光。") });
+    await editor.fill("画一页月相笔记");
+    const styles = page.getByRole("button", { name: /^笔记风格/ });
+    await styles.click();
+    await page.getByRole("radio", { name: "手写笔记" }).click();
+    await styles.click();
+    const extra = page.getByLabel("补充风格要求");
+    await extra.fill("淡金色月亮");
+    await extra.press("Enter");
+    await button("生成图片").click();
+    await expect(page.locator(".note-result img").first()).toBeVisible({ timeout: 15_000 });
+    for (const text of ["月球反射太阳光", "画一页月相笔记", "手写笔记", "淡金色月亮"])
+      expect(job?.prompt).toContain(text);
+    expect(storedBeforeAck).toBe(true);
+    expect([starts, acks, artifactRequests]).toEqual([1, 1, 1]);
+    const download = page.waitForEvent("download");
+    await page.getByText("保存原图", { exact: true }).click();
+    expect(await readFile((await (await download).path())!)).toEqual(bytes);
+    await page.locator(".note-home").getByRole("button", { name: "新笔记", exact: true }).click();
+    await button("添加资料").click();
+    await button("从资料库选择").click();
+    const library = page.getByRole("dialog", { name: "从资料库选择" });
+    await library.getByLabel("搜索资料").fill("月球反射");
+    await library.getByText("全选搜索结果", { exact: true }).click();
+    await expect(library.getByRole("checkbox", { checked: true })).toHaveCount(1);
+    await library.getByRole("button", { name: "添加资料", exact: true }).click();
+    await expect(page.locator(".note-attachments")).toContainText("月相");
+    await expect(button("生成图片")).toBeEnabled();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    expect(starts).toBe(1);
+    return;
+  }
   await page.getByRole("button", { name: "文件", exact: true }).click();
   await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   await page.getByLabel("项目名称").fill("图片自动化验收"); await page.getByRole("button", { name: "新建项目", exact: true }).click();
