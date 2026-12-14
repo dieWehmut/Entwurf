@@ -46,6 +46,8 @@ test("a three-second local bootstrap keeps the HTTP database", async ({ page }) 
     await route.continue();
   });
   await page.goto("/");
+  await expect(page.getByLabel("笔记内容", { exact: true })).toBeVisible({ timeout: 12_000 });
+  await page.getByRole("button", { name: "创建项目", exact: true }).click();
   await expect(page.getByRole("heading", { name: "本地项目", exact: true })).toBeVisible({ timeout: 12_000 });
   await expect(page.getByRole("heading", { name: "浏览器项目", exact: true })).toHaveCount(0);
   await createProject(page, "延迟服务项目");
@@ -59,5 +61,7 @@ test("an interrupted bootstrap shows retry without switching to browser storage"
   await expect(page.getByRole("heading", { name: "浏览器项目", exact: true })).toHaveCount(0);
   await page.unroute("**/api/bootstrap");
   await page.getByRole("button", { name: "重试连接", exact: true }).click();
+  await expect(page.getByLabel("笔记内容", { exact: true })).toBeVisible({ timeout: 12_000 });
+  await page.getByRole("button", { name: "创建项目", exact: true }).click();
   await expect(page.getByRole("heading", { name: "本地项目", exact: true })).toBeVisible();
 });
