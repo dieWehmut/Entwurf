@@ -9,9 +9,11 @@ async function createProject(page: Page, name: string) {
   await expect(page.getByLabel("项目名称")).toBeFocused();
   await page.getByLabel("项目名称").fill(name);
   await page.getByRole("button", { name: "新建项目", exact: true }).click();
-  await expect(page.getByLabel("任务标题")).toBeEnabled();
+  await expect(page.getByLabel("当前任务")).toBeAttached();
 }
 async function createTask(page: Page, title: string) {
+  await page.getByRole("button", { name: "文件", exact: true }).click();
+  await page.getByRole("menuitem", { name: "新建任务", exact: true }).click();
   await page.getByLabel("任务标题").fill(title);
   await page.getByRole("button", { name: "创建任务", exact: true }).click();
   await expect(page.getByRole("heading", { name: "导入资料", exact: true })).toBeVisible();
@@ -24,7 +26,7 @@ test("real WASM project imports Markdown and survives reload with original sourc
   page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
   await page.goto("./");
   await expect(page).toHaveTitle("Entwurf · 可验证知识图");
-  await expect(page.getByRole("heading", { name: "浏览器项目", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "今天想画什么笔记？", exact: true })).toBeVisible();
   await createProject(page, "浏览器持久化验收");
   await createTask(page, "集合与映射");
   const chooser = page.waitForEvent("filechooser");
@@ -177,7 +179,7 @@ test("settings categories preserve OCR drafts and save real browser preferences 
   await expect(page.getByRole("link", { name: "网页依赖清单", exact: true })).toHaveAttribute("href", "/Entwurf/licenses/dependency-inventory.json");
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await nav(page, "项目");
-  await expect(page.getByRole("heading", { name: "你的知识工作台", exact: true })).toBeInViewport();
+  await expect(page.getByRole("heading", { name: "今天想画什么笔记？", exact: true })).toBeInViewport();
   await page.reload();
   await expect(page.getByRole("button", { name: "打开设置", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "打开设置", exact: true }).click();

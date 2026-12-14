@@ -341,6 +341,8 @@ try {
     }
   });
   await step('create a new task and import a Chinese spaced path through native dialog', async () => {
+    await page.getByRole('button', { name: '文件', exact: true }).click();
+    await page.getByRole('menuitem', { name: '新建任务', exact: true }).click();
     await page.getByLabel('任务标题').fill(config.cycle >= 1
       ? `安装验收 ${config.cycle} · ${headingFixtureSuffix}` : `安装验收 ${config.cycle}`);
     await page.getByLabel('章节（可选）').fill('概率论公开合成章节');

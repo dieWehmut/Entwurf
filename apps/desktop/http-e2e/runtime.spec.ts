@@ -3,12 +3,15 @@ import { expect, test, type Page } from "@playwright/test";
 async function createProject(page: Page, name: string) {
   const projectName = page.getByLabel("项目名称");
   await expect(projectName).toBeAttached();
-  if (!await projectName.isVisible()) await page.getByText("管理项目", { exact: true }).click();
+  await page.getByRole("button", { name: "文件", exact: true }).click();
+  await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
   await projectName.fill(name);
   await page.getByRole("button", { name: "新建项目", exact: true }).click();
-  await expect(page.getByLabel("任务标题")).toBeEnabled();
+  await expect(page.getByLabel("当前任务")).toBeAttached();
 }
 async function createTask(page: Page, title: string) {
+  await page.getByRole("button", { name: "文件", exact: true }).click();
+  await page.getByRole("menuitem", { name: "新建任务", exact: true }).click();
   await page.getByLabel("任务标题").fill(title);
   await page.getByRole("button", { name: "创建任务", exact: true }).click();
   await expect(page.getByLabel("当前任务")).toContainText(title);
@@ -22,7 +25,7 @@ test("window.open clones selection without sharing the server client, and reload
   const opened = page.waitForEvent("popup");
   await page.evaluate(() => { window.open(location.href, "_blank"); });
   const other = await opened;
-  await expect(other.getByLabel("任务标题")).toBeEnabled();
+  await expect(other.getByLabel("当前任务")).toBeAttached();
   expect(await other.evaluate(() => sessionStorage.getItem("entwurf.http-selection.v1"))).toBe(selection);
   await createProject(other, "HTTP B");
   await createTask(page, "只属于 HTTP A");

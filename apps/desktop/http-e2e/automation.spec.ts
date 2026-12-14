@@ -51,7 +51,11 @@ test("real HTTP coordinator automatically persists a fixture extension image the
       };
     });
     await page.goto("/");
+    await page.getByRole("button", { name: "文件", exact: true }).click();
+    await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
     await page.getByLabel("项目名称").fill("真实 HTTP 自动入库"); await page.getByRole("button", { name: "新建项目", exact: true }).click();
+    await page.getByRole("button", { name: "文件", exact: true }).click();
+    await page.getByRole("menuitem", { name: "新建任务", exact: true }).click();
     await page.getByLabel("任务标题").fill("本地扩展夹具"); await page.getByRole("button", { name: "创建任务", exact: true }).click();
     const chooser = page.waitForEvent("filechooser"); await page.getByRole("button", { name: "选择本机文件并导入" }).click();
     await (await chooser).setFiles({ name: "fixture.md", mimeType: "text/markdown", buffer: Buffer.from("# Test\n\nA local fixture verifies image storage.\n") });

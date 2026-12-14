@@ -8,12 +8,12 @@ test('compact shell keeps real browser tasks, keyboard menus, drafts and setting
   await mkdir('/tmp/entwurf-task8-qa', { recursive: true });
   await page.setViewportSize({ width: 2048, height: 1196 });
   await page.goto('./');
-  await expect(page.getByRole('heading', { name: '浏览器项目', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '今天想画什么笔记？', exact: true })).toBeVisible();
   await expect(page.locator('.breadcrumb')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '关闭窗口', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('项目名称', { exact: true })).toBeEnabled();
   await page.screenshot({ path: '/tmp/entwurf-task8-qa/first-use-dark.png', animations: 'disabled' });
-  await page.locator('.project-manager summary').click();
+  await expect(page.getByLabel("笔记内容")).toBeVisible();
   await page.getByRole('button', { name: '创建项目', exact: true }).click();
   await expect(page.getByLabel('项目名称', { exact: true })).toBeFocused();
   await page.locator('.project-manager summary').click();

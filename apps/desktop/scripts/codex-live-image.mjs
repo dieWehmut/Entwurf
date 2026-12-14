@@ -10,7 +10,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const prompt = "创作一张横版 3:2 的高质量中文自然科学插图，题名“山海之间的水循环”。整体是清透的现代博物馆科普展板，米白纸面细纹、水彩与工笔钢笔结合的山体和海洋剖面，左侧雪山、山脊和松林，溪流向右侧湛蓝的海洋汇入，天空有积云和暖黄色太阳，地下岩层用细密的横切纹理表现。用清晰纤细的蓝绿色实线箭头标注正确的路径，明亮海面向上蒸发，水汽凝结成云，云随风移动到山地，山地降水，地表径流与地下径流流向大海。留有充足空白，字体清晰克制，只写准确的简体中文题名和这六个图注“蒸发”“凝结”“降水”“地表径流”“下渗”“地下径流”。不添加英文、数字、图例、品牌或水印。";
+const instruction = "画一页横版中文自然笔记，题名《一片叶子的光合作用》。用一株向日葵和放大的叶片剖面说明物质的来去，米白纸面，水彩与钢笔，文字少而清晰。";
+const material = "叶绿体吸收光能。根吸收水，叶片通过气孔吸收二氧化碳。光合作用制造糖类，释放氧气。";
+let prompt;
 const sha = b => createHash('sha256').update(b).digest('hex');
 const limit = 32 * 1024 * 1024;
 const resume=process.argv.length===4 && process.argv[2]==='--resume' && /^live-image-[a-zA-Z0-9]{6}$/.test(process.argv[3]);
@@ -26,7 +28,7 @@ const work = join(out,'request');
 if(!resume) await mkdir(work);
 for(const path of [out,work]) assert.ok((await lstat(path)).isDirectory());
 console.log('Output',out);
-if (!resume) await writeFile(join(out,'prompt.txt'),prompt);
+if (resume) prompt=await readFile(join(out,'prompt.txt'),'utf8');
 
 // The local Codex session receives this run's prompt and delivers the built-in
 // image_gen tool output. No API secret, fixture, browser session or model fallback.
@@ -107,19 +109,31 @@ try {
     await tasks();
   } else {
     await page.goto(base+'/');
-    await page.getByLabel('项目名称').fill('山海之间 · 水循环图解');
-    await page.getByRole('button',{name:'新建项目',exact:true}).click();
-    await page.getByLabel('任务标题').fill('水循环的六个过程');
-    await page.getByRole('button',{name:'创建任务',exact:true}).click();
+    await page.getByLabel('笔记内容',{exact:true}).waitFor();
+    await page.evaluate(()=>localStorage.setItem('entwurf.theme','light'));
+    await page.reload();
+    await page.getByRole('button',{name:'添加资料',exact:true}).waitFor();
+    await page.screenshot({path:join(out,'home.png')});
+    await page.getByRole('button',{name:'添加资料',exact:true}).click();
     const chooser=page.waitForEvent('filechooser');
-    await page.getByRole('button',{name:'选择本机文件并导入'}).click();
-    await (await chooser).setFiles({name:'water-cycle.md',mimeType:'text/markdown',buffer:Buffer.from('# 水循环\n\n海水蒸发，水汽凝结形成云。降水通过地表径流和地下径流汇入海洋。部分降水会下渗补给地下水。')});
-    await page.getByText('water-cycle.md',{exact:true}).waitFor();
-    await tasks();
-    await page.getByLabel('图片生成提示').fill(prompt);
-    await page.getByRole('button',{name:'启动一次图片生成'}).click();
-    run=await wait(start.promise,12000);
+    await page.getByRole('button',{name:'添加本地文件'}).click();
+    await (await chooser).setFiles({name:'向日葵.md',mimeType:'text/markdown',buffer:Buffer.from('# 光合作用\n\n'+material)});
+    await page.getByText('向日葵.md',{exact:true}).waitFor();
+    await page.getByLabel('笔记内容',{exact:true}).fill(instruction);
+    await page.screenshot({path:join(out,'composer.png')});
+    await page.getByRole('button',{name:'生成图片',exact:true}).click();
+    run=await wait(start.promise,18000).catch(async error=>{
+      await page.screenshot({path:join(out,'error.png')});
+      console.error(await page.getByRole('alert').allTextContents());
+      throw error;
+    });
+    prompt=run.prompt;
+    assert.ok(prompt.includes(instruction) && prompt.includes('叶绿体吸收光能'));
     assert.equal(run.prompt_sha256,sha(prompt));
+    await writeFile(join(out,'prompt.txt'),prompt);
+    const selection=JSON.parse(await page.evaluate(()=>sessionStorage.getItem('entwurf.http-selection.v1')));
+    assert.equal(selection.taskId,run.task_id);
+    await writeFile(join(out,'selection.json'),JSON.stringify(selection));
     console.log('Entwurf request',run.run_id,run.prompt_sha256);
     await writeFile(join(out,'run.json'),JSON.stringify(run,null,2));
   }
@@ -130,7 +144,12 @@ try {
   send({type:'artifact',run_id:run.run_id,task_id:run.task_id,base_version_id:run.base_version_id,mime_type:'image/png',sha256,bytes_base64:bytes.toString('base64')});
   assert.equal(await wait(ack.promise,55000),run.run_id);
   const image=page.getByRole('img',{name:/ChatGPT 生成图片/}).first();
-  await image.waitFor();
+  if(!resume) {
+    await page.locator('.note-result img').first().waitFor();
+    await page.screenshot({path:join(out,'result.png')});
+  } else {
+    await image.waitFor();
+  }
   await page.reload();await tasks();await image.waitFor();
   await image.scrollIntoViewIfNeeded();
   await image.evaluate(img=>img.decode());
