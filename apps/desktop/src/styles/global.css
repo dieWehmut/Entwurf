@@ -785,23 +785,7 @@ summary { cursor: pointer; }
 .project-manager .workspace-toolbar { margin: 18px 0; }
 .project-manager .field { flex: 1 1 220px; }
 .project-manager .field input { min-width: 0; }
-.home-start { width: min(720px, 100%); margin: auto; padding: 48px 0 200px; text-align: center; }
-.home-start h1 { margin-bottom: 28px; font-size: clamp(26px, 2vw, 32px); font-weight: 500; letter-spacing: -.025em; }
-.home-composer { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 7px 8px 7px 18px; border: 1px solid transparent; border-radius: 32px; background: var(--accent-wash); color: var(--text-soft); }
-.home-composer > svg { flex: none; }
-.home-composer:focus-within { border-color: var(--border-strong); }
-.home-composer input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 6px 0; font-size: 15px; }
-.home-composer input:focus-visible { outline-offset: 4px; border-radius: 4px; }
-.home-submit { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--text); color: var(--bg); }
-.home-submit:disabled { opacity: .4; }
-.home-chapter { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin: 22px auto 0; color: var(--muted); font-size: 12px; }
-.home-chapter input { width: 180px; max-width: 100%; border: 0; border-bottom: 1px solid var(--border); background: transparent; padding: 5px 7px; font-size: 12px; }
-.home-hint { color: var(--muted); font-size: 13px; margin-top: 20px; line-height: 1.8; }
 .page-project.is-empty .project-workspace { justify-content: center; }
-.page-project.is-empty .home-start { order: -1; margin: auto auto 0; padding: 60px 0 28px; }
-.page-project.is-empty .home-start h1 { margin-bottom: 14px; }
-.page-project.is-empty .home-hint { margin-top: 0; }
-.page-project.is-empty .project-manager { margin: 0 auto auto; }
 .page-project > .page-toast { position: fixed; z-index: 6; right: 24px; bottom: 24px; max-width: calc(100vw - 48px); }
 
 /* Settings share the reference's category column, search and grouped rows. */
@@ -843,12 +827,6 @@ summary { cursor: pointer; }
   .page-project .current-workspace label { flex: 1; max-width: 100%; font-size: 11px; gap: 6px; }
   .page-project .current-workspace select { width: 135px; max-width: 100%; }
   .page-project .current-workspace > button { padding: 6px 0 6px 8px; font-size: 11px; }
-  .home-start { padding: 52px 0 68px; }
-  .home-composer { gap: 8px; padding-left: 12px; }
-  .home-composer input { font-size: 13px; }
-  .home-chapter { margin-top: 18px; }
-  .home-hint { font-size: 12px; }
-  .page-project.is-empty .home-start { padding-top: 42px; }
   .project-manager .workspace-toolbar { flex-wrap: wrap; }
   .settings-sidebar { padding: 20px 18px 18px; }
   .settings-search { margin-bottom: 18px; }

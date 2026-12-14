@@ -1,0 +1,108 @@
+.page-project .current-workspace, .page-project .project-manager:not([open]) { display: none; }
+.page-project .project-manager[open], .page-project .task-manager {
+  width: min(740px, 100%);
+  margin: 20px auto 0;
+}
+.page-project .task-manager h2, .page-project .task-manager .workspace-toolbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.page-project .task-manager .field { flex: 1 1 175px; }
+.page-project .task-manager h2 { font-size: 17px; justify-content: space-between; margin-bottom: 16px; }
+.page-project .task-manager .workspace-toolbar { align-items: end; }
+.note-home {
+  --note-hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --note-shadow: 0 4px 26px rgba(0, 0, 0, .075), 0 1px 3px rgba(0, 0, 0, .03);
+  --note-rose: #ef70a8;
+  position: relative;
+  width: min(756px, 100%);
+  margin: auto;
+  padding: clamp(40px, 8vh, 86px) 0 clamp(78px, 19vh, 220px);
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;
+  color: var(--text);
+}
+.note-home > h1 {
+  text-align: center;
+  margin: 0 0 30px;
+  font-size: clamp(24px, 2vw, 30px);
+  font-weight: 500;
+  letter-spacing: -.025em;
+  line-height: 1.34;
+}
+.note-composer {
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  border-radius: 26px;
+  padding: 13px 11px 10px;
+  box-shadow: var(--note-shadow);
+  transition: box-shadow .2s, border-color .2s;
+}
+.note-composer:focus-within { border-color: var(--border-strong); box-shadow: 0 5px 30px rgba(0,0,0,.095); }
+.note-composer > textarea {
+  display: block;
+  width: 100%; min-height: 46px; max-height: min(33vh, 264px);
+  overflow-y: auto;
+  border: 0; box-shadow: none; outline: none;
+  margin: 0; padding: 4px 8px 12px;
+  background: transparent; border-radius: 0;
+  font: inherit; font-size: 16px; line-height: 1.55;
+  resize: none;
+}
+.note-composer > textarea:focus-visible { outline: none; }
+.note-composer > textarea::placeholder { color: var(--muted); opacity: .94; }
+.note-actions, .note-attachments, .note-file, .note-progress, .note-recovery, .note-error, .note-result-head { display: flex; align-items: center; gap: 8px; }
+.note-actions { gap: 5px; min-height: 36px; }
+.note-more { position: relative; flex: none; }
+.note-spacer { flex: 1; }
+.note-more button, .note-file button, .note-send, .note-recovery button, .note-error button, .note-result-head button {
+  font: inherit;
+  font-size: 14px;
+  display: inline-flex; justify-content: center; align-items: center; gap: 7px;
+  border: 0; border-radius: 999px; background: transparent; padding: 0;
+  color: inherit; transition: background .14s, color .14s, transform .14s;
+}
+.note-more button:hover, .note-more button[aria-expanded="true"], .note-file button:last-child:hover, .note-result-head button:hover { background: var(--note-hover); }
+.note-more .note-plus, .note-send { display: grid; place-items: center; width: 36px; height: 36px; flex: none; }
+.note-send { background: var(--note-rose); color: white; }
+.note-send:disabled { opacity: 1; background: var(--border-strong); color: var(--surface-solid); }
+.note-send:not(:disabled):hover { background: #dc518e; }
+.note-send:not(:disabled):active { transform: scale(.92); }
+.note-add-list {
+  position: absolute;
+  left: -6px; bottom: calc(100% + 9px);
+  z-index: 22; width: 194px;
+  display: grid; gap: 2px; padding: 6px;
+  border-radius: 18px; border: 1px solid var(--border);
+  background: var(--surface-solid); box-shadow: var(--shadow);
+  transform-origin: bottom left;
+  animation: note-enter .15s ease-out;
+}
+.note-add-list button { justify-content: start; border-radius: 12px; padding: 11px; gap: 10px; }
+.note-attachments { padding: 2px 4px 10px; overflow-x: auto; scrollbar-width: thin; }
+.note-file { max-width: 235px; flex: none; padding: 10px 8px 10px 12px; border: 1px solid var(--border-strong); border-radius: 15px; font-size: 14px; }
+.note-file > svg { color: var(--muted); flex: none; }
+.note-file > span, .note-file > button:not(:last-child) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-radius: 0; }
+.note-file > button:last-child { width: 22px; height: 22px; flex: none; }
+.note-progress, .note-recovery, .note-error { flex-wrap: wrap; justify-content: center; font-size: 14px; color: var(--muted); margin-top: 20px; }
+.note-progress svg { animation: note-spin 1.2s linear infinite; }
+.note-recovery button, .note-error button { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
+.note-error span { overflow-wrap: anywhere; }
+.note-home.has-result { margin: 0 auto; padding: 28px 0 42px; }
+.note-result { margin-bottom: 24px; animation: note-enter .2s ease-out; }
+.note-result-head { margin: 0 0 16px; justify-content: space-between; }
+.note-result-head h1 { font-size: 19px; font-weight: 500; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.note-result-head button { padding: 8px 12px; flex: none; }
+@keyframes note-enter { from { opacity: 0; transform: translateY(4px) scale(.985); } }
+@keyframes note-spin { to { transform: rotate(360deg); } }
+@media (max-width: 760px) {
+  .note-home { padding: 56px 0 94px; }
+  .note-home > h1 { margin-bottom: 24px; }
+  .note-composer { border-radius: 23px; padding: 10px 8px 8px; }
+  .note-actions { gap: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .note-home *, .note-home *::before { transition: none !important; animation: none !important; }
+}
+.app-shell .task-sidebar { font-family: "Segoe UI", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif; scrollbar-width: thin; }
+.task-sidebar .task-sidebar-heading strong { font-size: 14px; font-weight: 550; }
+.task-sidebar .task-sidebar-action, .task-sidebar .task-sidebar-item { font-size: 13px; border-radius: 12px; }
+.task-sidebar .task-sidebar-action.muted { font-size: 13px; }
+.note-history-search { display: flex; align-items: center; gap: 9px; border-radius: 12px; background: var(--surface-raised); color: var(--muted); margin: 12px 0; padding: 0 10px; }
+.note-history-search input { flex: 1; width: 0; font-size: 13px; background: transparent; border: none; padding: 9px 0; }

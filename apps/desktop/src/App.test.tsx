@@ -24,7 +24,7 @@ describe('desktop workspace protocol', () => {
   it('browser mode has no fake project, export or validation result', () => {
     render(<App client={{ available: false, call: vi.fn() }} />);
     expect(screen.getByText(/浏览器预览：本地工作区不可用/)).toBeVisible();
-    expect(screen.getByRole('button', { name: '打开项目' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '生成图片' })).toBeDisabled();
     expect(screen.queryByText(/PASS|已准备 ArtifactSet|内容门禁通过/)).not.toBeInTheDocument();
   });
   it('preserves complete anchor fields and saves only changed nodes with base version and order', async () => {
@@ -108,10 +108,13 @@ describe('desktop workspace protocol', () => {
 it('creates projects and tasks through native dialogs and commands', async () => {
   const { user, call } = setup(command => command === 'choose_directory' ? 'C:\\项目 空间' : undefined);
   await screen.findByLabelText('当前任务');
+  await user.click(screen.getByRole('button', { name: '文件' }));
+  await user.click(screen.getByRole('menuitem', { name: '新建项目' }));
   await user.type(screen.getByLabelText('项目名称'), '本地项目'); await user.click(screen.getByRole('button', { name: '新建项目' }));
   await waitFor(() => expect(call).toHaveBeenCalledWith('create_project', { root: 'C:\\项目 空间', name: '本地项目' }));
-  await user.click(screen.getByRole('button', { name: '打开项目' }));
+  await user.click(screen.getByRole('button', { name: '切换项目' }));
   await waitFor(() => expect(call).toHaveBeenCalledWith('load_existing_project', { root: 'C:\\项目 空间' }));
+  await user.click(screen.getByRole('button', { name: '新建任务' }));
   await user.type(screen.getByLabelText('任务标题'), '新任务'); await user.type(screen.getByLabelText('章节（可选）'), '第一章');
   await user.click(screen.getByRole('button', { name: '创建任务' }));
   await waitFor(() => expect(call).toHaveBeenCalledWith('create_task', { title: '新任务', chapter: '第一章' }));
@@ -189,6 +192,7 @@ describe('review regressions: pending form inputs', () => {
     await screen.findByLabelText('当前任务');
     if (page === 'settings') { await user.click(screen.getByRole('button', { name: '打开设置' })); await user.click(screen.getByRole('button', { name: 'OCR' })); } else await navigate(user, page);
     if (command === 'import_result') await user.click(screen.getByRole('button', { name: '生成 TaskEnvelope' }));
+    if (command === 'create_task') await user.click(screen.getByRole('button', { name: '新建任务' }));
     const input = screen.getByLabelText(field);
     await user.clear(input); await user.type(input, value); await user.click(screen.getByRole('button', { name: button }));
     await waitFor(() => expect(call.mock.calls.some(([cmd]) => cmd === command)).toBe(true));
@@ -216,11 +220,13 @@ it('locks project inputs while a native directory chooser is pending, and dialog
   const request = deferred<string | null>();
   const { user, call } = setup(command => command === 'choose_directory' ? request.promise : undefined);
   await screen.findByLabelText('当前任务');
+  await user.click(screen.getByRole('button', { name: '文件' }));
+  await user.click(screen.getByRole('menuitem', { name: '新建项目' }));
   await user.type(screen.getByLabelText('项目名称'), 'submitted project');
   await user.click(screen.getByRole('button', { name: '新建项目' }));
   expect(screen.getByLabelText('项目名称')).toBeDisabled();
-  expect(screen.getByLabelText('任务标题')).toBeDisabled();
-  expect(screen.getByLabelText('章节（可选）')).toBeDisabled();
+  expect(screen.getByLabelText('笔记内容')).toBeDisabled();
+  expect(screen.getByRole('button', { name: '新建任务' })).toBeDisabled();
   await user.type(screen.getByLabelText('项目名称'), ' newer');
   request.reject(new Error('dialog failed'));
   expect(await screen.findByRole('alert')).toHaveTextContent('dialog failed');

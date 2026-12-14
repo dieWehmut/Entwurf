@@ -29,7 +29,7 @@ it('toggles the real task sidebar and navigates backwards and forwards without b
   expect(screen.queryByRole('complementary', { name: '任务侧栏' })).not.toBeInTheDocument();
   await user.click(within(screen.getByRole('navigation')).getByRole('button', { name: '资料与风格' }));
   await user.click(screen.getByRole('button', { name: '后退' }));
-  expect(screen.getByRole('heading', { name: '你的知识工作台' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: '今天想画什么笔记？' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: '前进' }));
   expect(screen.getByRole('heading', { name: '导入资料' })).toBeVisible();
   expect(screen.queryByRole('button', { name: '关闭窗口' })).not.toBeInTheDocument();

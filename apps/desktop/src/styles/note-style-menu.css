@@ -1,0 +1,43 @@
+.note-style { position: relative; }
+.note-style-button, .note-style-pop button {
+  color: var(--text);
+  background: transparent;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border: none;
+  border-radius: 20px;
+  padding: 0 11px;
+  font-size: 14px;
+  height: 36px;
+  font-weight: 400;
+  transition: background .14s;
+}
+.note-style-button > svg:last-child { color: var(--muted); margin-left: -3px; }
+.note-style-button[aria-expanded="true"], .note-style-button:hover:not(:disabled), .note-style-pop button:hover,
+.note-style-pop button:focus-visible { background: var(--note-hover); }
+.note-custom-dot { background: var(--note-rose); border-radius: 50%; width: 5px; height: 5px; margin-left: -3px; }
+.note-style-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: -4px;
+  width: min(256px, calc(100vw - 88px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  border-radius: 20px;
+  padding: 6px;
+  z-index: 21;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  transform-origin: bottom left;
+  animation: note-enter .16s ease-out;
+}
+.note-style-pop.below { top: calc(100% + 8px); bottom: auto; transform-origin: top left; }
+.note-style-pop button { width: 100%; border-radius: 12px; gap: 11px; }
+.note-style-check { margin-left: auto; }
+.note-style-label, .note-extra span { color: var(--muted); font-size: 12px; padding: 6px 11px; }
+.note-extra { display: grid; border-top: 1px solid var(--border); margin-top: 4px; padding: 4px 4px 5px; gap: 2px; }
+.note-extra span { padding: 4px 7px; }
+.note-extra input { width: 100%; min-width: 0; padding: 8px 10px; font-size: 13px; border-radius: 10px; background: var(--bg-soft); color: var(--text); border: 1px solid var(--border); outline-offset: 1px; }

@@ -4,6 +4,7 @@ import { Icons } from "./components/Icons";
 import { Header } from "./components/Header";
 import { Sidebar } from "./components/Sidebar";
 import { Titlebar } from "./components/Titlebar";
+import { NoteHome } from "./components/NoteHome";
 import { TaskSidebar } from "./components/TaskSidebar";
 import { ResultPage, type Draft } from "./pages/ResultPage";
 import { SourcesPage, SettingsPage, TasksPage } from "./pages/WorkspacePages";
@@ -30,8 +31,10 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [projectFormOpen, setProjectFormOpen] = useState(true);
+  const [projectFormOpen, setProjectFormOpen] = useState(false);
+  const [taskFormOpen, setTaskFormOpen] = useState(false);
   const [projectName, setProjectName] = useState("");
+  const [homeId, setHomeId] = useState(0);
   const [taskTitle, setTaskTitle] = useState("");
   const [chapter, setChapter] = useState("");
   const [projects, setProjects] = useState<{ root: string; name: string; id: string }[] | null>(null);
@@ -48,7 +51,7 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
       if (caps.status === "fulfilled") setCapabilities(caps.value);
       else setError(errorMessage(caps.reason));
       if (workspace.status === "fulfilled") { setSnapshot(workspace.value); if (workspace.value) setProjectFormOpen(false); }
-      else if (!/no.*workspace|no project is open|workspace.*not.*open|尚未|未打开/i.test(errorMessage(workspace.reason))) setError(errorMessage(workspace.reason));
+      else if (!/no.*workspace|no saved project|no project is open|workspace.*not.*open|尚未|未打开/i.test(errorMessage(workspace.reason))) setError(errorMessage(workspace.reason));
       setBusy(null);
     });
     return () => { alive = false; };
@@ -67,6 +70,7 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
   }, [draft]);
   const navigate = (next: PageId) => {
     if (working.current || busy) return;
+    setProjectFormOpen(false); setTaskFormOpen(false);
     setHistory(current => {
       if (current.pages[current.index] === next) return current;
       const pages = [...current.pages.slice(0, current.index + 1), next].slice(-64);
@@ -76,6 +80,7 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
   };
   const travel = (offset: number) => {
     if (working.current || busy) return;
+    setProjectFormOpen(false); setTaskFormOpen(false);
     setHistory(current => ({ ...current, index: Math.max(0, Math.min(current.pages.length - 1, current.index + offset)) }));
     setNotice(null);
   };
@@ -113,6 +118,11 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
       return client.call("update_nodes", { taskId: task.id, baseVersionId: draft.baseVersionId, edits: nodeChanges(draft.baseNodes, nodes), nodeOrder: nodes.map(n => n.id) });
     }, () => setDraft(null));
   }
+  useEffect(() => {
+    if (page !== "project" || !notice) return;
+    const timer = setTimeout(() => setNotice(null), 2800);
+    return () => clearTimeout(timer);
+  }, [page, notice]);
   function openProject(create: boolean) {
     if (!create && client.projects) {
       if (window.innerWidth <= 760) setSidebarOpen(false);
@@ -130,6 +140,7 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
     if (locked) return;
     navigate("project");
     if (id === "project-name") setProjectFormOpen(true);
+    if (id === "task-title") setTaskFormOpen(true);
     if (window.innerWidth <= 760) setSidebarOpen(false);
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   }
@@ -154,11 +165,11 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
       onNewProject={() => focusProjectField("project-name")} onOpenProject={chooseProject} onNewTask={() => focusProjectField("task-title")}
       onSave={() => { void saveDraft(); }} onDiscard={() => setDraft(null)} onNavigate={navigate} onOpenCommand={() => setCommandOpen(true)} onError={setError} />
     <Sidebar page={page} onNavigate={navigate} onOpenSettings={() => navigate("settings")} navigationDisabled={!!busy} theme={theme} onToggleTheme={toggleTheme} />
-    {sidebarVisible && <TaskSidebar snapshot={snapshot} locked={locked} onSelect={id => { void selectSidebarTask(id); }} onCreate={() => focusProjectField("task-title")} onOpenProject={chooseProject} onNewProject={() => focusProjectField("project-name")} onClose={() => setSidebarOpen(false)} />}
+    {sidebarVisible && <TaskSidebar key={snapshot?.project.id} onNote={() => { navigate("project"); setHomeId(value => value + 1); if (window.innerWidth <= 760) setSidebarOpen(false); requestAnimationFrame(() => document.getElementById("note-text")?.focus()); }} snapshot={snapshot} locked={locked} onSelect={id => { void selectSidebarTask(id); }} onCreate={() => focusProjectField("task-title")} onOpenProject={chooseProject} onNewProject={() => focusProjectField("project-name")} onClose={() => setSidebarOpen(false)} />}
     <main className={`main-column page-${page}${snapshot ? "" : " is-empty"}`} aria-busy={!!busy}>
       {page !== "settings" && page !== "project" && <Header page={page} />}
       {!client.available && <div className="callout warn" role="status">浏览器预览：本地工作区不可用。请启动 Windows 桌面应用以创建项目、导入和导出文件。</div>}
-      {busy && <div className="toast page-toast" role="status">{busy}</div>}
+      {busy && busy !== "生成图片" && <div className="toast page-toast" role="status">{busy}</div>}
       {error && <div className="callout warn" role="alert"><span>{error}</span><button onClick={() => setError(null)} aria-label="关闭错误">×</button></div>}
       {notice && <div className="toast page-toast" role="status">{notice}</div>}
       {draft && <div className="callout warn">节点有未保存修改。保存或放弃后才能切换任务、修改来源、导出或回滚。{version?.id !== draft.baseVersionId && <strong>当前版本已改变，草稿已过期；保留内容供复制，放弃草稿后重新编辑。</strong>}<button className="text-button" disabled={unavailable} onClick={() => navigate("result")}>查看草稿</button></div>}
@@ -177,20 +188,26 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
             {client.runtime === "browser" && <p className="muted">清除网站数据会删除浏览器项目。请定期导出结果；不同浏览器与设备的数据分别保存。</p>}
           </section>
         </details>
-        <section className="home-start" aria-labelledby="home-heading">
-          <h1 id="home-heading">你的知识工作台</h1>
-          {snapshot ? <form className="home-task-form" onSubmit={event => { event.preventDefault(); if (!locked && taskTitle.trim()) void run("创建任务", () => client.call("create_task", { title: taskTitle.trim(), chapter: chapter.trim() || undefined }), () => setTaskTitle("")).then(saved => { if (saved) navigate("sources"); }); }}>
-            <div className="home-composer"><Icons.plus size={20} aria-hidden="true" /><input id="task-title" aria-label="任务标题" disabled={locked} value={taskTitle} onChange={e => setTaskTitle(e.target.value)} placeholder="想整理什么知识？输入任务标题" /><button type="submit" className="home-submit" aria-label="创建任务" title="创建任务" disabled={locked || !taskTitle.trim()}><Icons.forward size={20} aria-hidden="true" /></button></div>
-            <label className="home-chapter"><Icons.book size={16} aria-hidden="true" /><span>章节（可选）</span><input aria-label="章节（可选）" disabled={locked} value={chapter} onChange={e => setChapter(e.target.value)} placeholder="为任务归入章节" /></label>
-            <p className="home-hint">从一份资料开始，整理章节、审阅知识，再生成图片。</p>
-          </form> : <p className="home-hint">先新建或打开项目，再开始整理你的第一份资料。</p>}
-        </section>
+        {snapshot && taskFormOpen && <section className="panel task-manager" aria-label="手动创建任务">
+          <h2>新建任务<button type="button" className="icon-button" aria-label="关闭新建任务" onClick={() => setTaskFormOpen(false)}><Icons.x size={16}/></button></h2>
+          <form className="workspace-toolbar" onSubmit={event => {
+            event.preventDefault();
+            if (!locked && taskTitle.trim()) void run("创建任务", () => client.call("create_task", { title: taskTitle.trim(), chapter: chapter.trim() || undefined }),
+              () => { setTaskTitle(""); setChapter(""); }).then(saved => { if (saved) navigate("sources"); });
+          }}>
+            <label className="field">任务标题<input id="task-title" disabled={locked} value={taskTitle} onChange={e => setTaskTitle(e.target.value)} /></label>
+            <label className="field">章节（可选）<input disabled={locked} value={chapter} onChange={e => setChapter(e.target.value)} /></label>
+            <button type="submit" className="primary-button" disabled={locked || !taskTitle.trim()}>创建任务</button>
+          </form>
+        </section>}
+        <NoteHome key={homeId} client={client} snapshot={snapshot} onSnapshot={value => { setSnapshot(value); setActiveNodeId(null); }}
+          run={run} locked={locked} onTask={() => navigate("tasks")} />
       </div>}
-      {page === "sources" && (snapshot ? <SourcesPage key={snapshot.project.id} onCreateTask={() => navigate("project")} snapshot={snapshot} client={client} run={run} locked={locked} /> : <p className="empty-note">先在项目页打开项目。</p>)}
+      {page === "sources" && (snapshot ? <SourcesPage key={snapshot.project.id} onCreateTask={() => focusProjectField("task-title")} snapshot={snapshot} client={client} run={run} locked={locked} /> : <p className="empty-note">先在项目页打开项目。</p>)}
       {page === "tasks" && (snapshot && task ? <TasksPage key={task.id} snapshot={snapshot} client={client} run={run} locked={locked} /> : <p className="empty-note">先创建或选择一个任务。</p>)}
       {page === "result" && (snapshot && version ? <ResultPage key={task?.id} snapshot={snapshot} client={client} run={run} locked={locked} busy={unavailable} draft={draft} setDraft={setDraft} activeNodeId={activeNodeId} setActiveNodeId={setActiveNodeId} saveDraft={saveDraft} /> : <p className="empty-note">当前任务没有知识版本。导入资料后可编辑、校验和预览。</p>)}
       {page === "settings" && <SettingsPage snapshot={snapshot} capabilities={capabilities} client={client} run={run} locked={locked} theme={theme} toggleTheme={toggleTheme} onOpenTasks={() => navigate("tasks")} refreshCapabilities={() => { void run("检测能力", async () => { setCapabilities(await client.call("bootstrap", undefined)); return null; }); }} />}
-      {page !== "settings" && <footer className="app-footer"><span>Entwurf v0.1 · 本地优先</span><span>无遥测 · 源资料可追溯</span><span>Apache-2.0</span></footer>}
+      {page !== "settings" && page !== "project" && <footer className="app-footer"><span>Entwurf v0.1 · 本地优先</span><span>无遥测 · 源资料可追溯</span><span>Apache-2.0</span></footer>}
     </main><CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} onNavigate={navigate} />
   </div>;
 }
