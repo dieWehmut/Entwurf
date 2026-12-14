@@ -253,7 +253,6 @@ public sealed class NativeImageWindowPreparationTests
         Assert.Equal(new[] { "images" }, actions);
         Assert.Equal(Created, preparation.Target);
     }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -429,5 +428,39 @@ public sealed class NativeImageWindowPreparationTests
         if (images) nodes.Add(new("heading", "main", "Text", "图像"));
         if (transcript) nodes.Add(new("old-turn", "main", "Text", "你说：", Speaker: "user"));
         return NativeImageFrame.Capture(nodes);
+    }
+
+    [Fact]
+    public void Codex_to_More_only_opens_Images_in_the_new_window()
+    {
+        var app = Started();
+        var actions = new List<string>();
+        const string mode = "切换模式，当前模式：Codex";
+        NativeImageNode? Step(params NativeImageNode[] extra) => app.Advance([Source, Created],
+            _ => NativeImageFrame.Capture(Frame(mode: false, imagesNavigation: false).Nodes.Concat(extra).ToList()),
+            ReadEmpty, (target, id) => { Assert.Equal(Created, target); actions.Add(id); }, default);
+        NativeImageNode control = new("codex", "rail", "Button", mode);
+        NativeImageNode more = new("more", "rail", "Button", "更多");
+        NativeImageNode chat = new("chat", "rail", "Button", "切换模式，当前模式：ChatGPT");
+        Assert.Null(Step(new NativeImageNode("sidebar", "rail", "Button", "显示侧边栏")));
+        Assert.Null(Step(control, more));
+        Assert.Null(Step(control, more, new("modes", "root", "Menu", mode),
+            new("switch", "modes", "MenuItem", "ChatGPT 创建、学习和探索")));
+        Assert.Null(Step(chat, more));
+        Assert.Null(Step(chat, more, new("misc", "root", "Menu", "更多"), new("wrong", "rail", "MenuItem", "图像")));
+        Assert.Null(Step(chat, more, new("misc", "root", "Menu", "更多"), new("images", "misc", "MenuItem", "图像")));
+        Assert.Equal("composer", app.Advance([Source, Created], _ => Frame(images: true), ReadEmpty,
+            (_, _) => throw new Exception("unexpected navigation"), default)?.Id);
+        Assert.Equal(new[] { "sidebar", "codex", "switch", "more", "images" }, actions);
+    }
+
+    [Fact]
+    public void Codex_sources_can_only_share_a_new_window_command_in_the_same_process()
+    {
+        using var same = new WindowsImageSurface();
+        Assert.True(same.ProbeSource([Source, Created], 0, _ => new(true, "codex_source")).Available);
+        using var other = new WindowsImageSurface();
+        Assert.Throws<ImageAutomationException>(() =>
+            other.ProbeSource([Source, Created with { ProcessId = 11 }], 0, _ => new(true, "codex_source")));
     }
 }

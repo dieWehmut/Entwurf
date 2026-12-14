@@ -43,7 +43,11 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
         cancellation.ThrowIfCancellationRequested();
         lock (uiGate)
         {
-            return ProbeSource(DiscoverTargets(), GetForegroundWindow(), target => ProbeTarget(target, cancellation));
+            var targets = DiscoverTargets();
+            // A new status probe may forget a closed launch source. Prepared
+            // conversations keep their own immutable target through download.
+            if (sourceTarget is not null && !targets.Contains(sourceTarget)) sourceTarget = null;
+            return ProbeSource(targets, GetForegroundWindow(), target => ProbeTarget(target, cancellation));
         }
     }), cancellation);
 
@@ -66,7 +70,33 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
         { return new ImageSurfaceProbe(false, "image_surface_unavailable"); }
     }
 
+    // WTSSessionInfoEx, level 1, starts with a DWORD and a union aligned
+    // to the 64-bit time fields. Only read the session identity and flags.
+    // This is diagnostic evidence after a failed launch, never an input
+    // permission or a reason to replay a menu action.
+    static bool SessionLocked()
+    {
+        const int SessionInfoEx = 25;
+        using var process = Process.GetCurrentProcess();
+        if (!Environment.Is64BitProcess || !WTSQuerySessionInformationW(0, process.SessionId, SessionInfoEx, out var buffer, out var length)) return false;
+        try
+        {
+            return buffer != 0 && length >= 20 && Marshal.ReadInt32(buffer) == 1
+                && Marshal.ReadInt32(buffer, 8) == process.SessionId && Marshal.ReadInt32(buffer, 16) == 0;
+        }
+        finally { if (buffer != 0) WTSFreeMemory(buffer); }
+    }
+
     public async Task<PreparedImageConversation> PrepareAsync(ImageAutomationRun run, CancellationToken cancellation)
+    {
+        try { return await PrepareWindowAsync(run, cancellation); }
+        catch (ImageAutomationException error) when ((error.Reason is "independent_window_unavailable" or "image_surface_unavailable") && SessionLocked())
+        {
+            throw new ImageAutomationException("windows_locked");
+        }
+    }
+
+    async Task<PreparedImageConversation> PrepareWindowAsync(ImageAutomationRun run, CancellationToken cancellation)
     {
         var preparation = new NativeImagePreparation();
         var frames = new Dictionary<NativeImageTarget, Frame>();
@@ -103,7 +133,19 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
                 }, (target, id) =>
                 {
                     RequireWindow(target, cancellation);
-                    Invoke(target, frames[target].Elements[id], cancellation);
+                    var element = frames[target].Elements[id];
+                    var node = frames[target].Nodes.Single(x => x.Id == id);
+                    if (node.Role == "Button" && element.Patterns.ExpandCollapse.IsSupported
+                        && (node.Name is "显示侧边栏" or "Show sidebar" or "更多" or "More" || NativeImagePreparation.IsCodexName(node.Name)))
+                    {
+                        windowAccess.Perform(target, cancellation, () =>
+                        {
+                            if (element.Name != node.Name || element.IsOffscreen || !element.IsEnabled)
+                                throw new ImageAutomationException("conversation_changed");
+                            element.Patterns.ExpandCollapse.Pattern.Expand();
+                        });
+                    }
+                    else Invoke(target, element, cancellation);
                 }, cancellation, target => RefreshBlankWindow(target, cancellation));
                 if (edit is not null)
                 {
@@ -146,7 +188,7 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
                 }
                 promptObserved = true;
                 run.PromptWriteAcknowledged = true;
-                var parent = frame.Nodes.Single(x => x.Id == run.EditId).ParentId;
+                var parent = NativeImagePage.ComposerRow(frame.Nodes, frame.Nodes.Single(x => x.Id == run.EditId));
                 if (frame.Nodes.Count(x => x.ParentId == parent && x.Role == "Button" && x.Visible && x.Enabled
                     && x.Name is "发送" or "Send" or "Send prompt" or "Send message") == 1) return;
             }
@@ -162,7 +204,7 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
             if (run.Submitted) throw new ImageAutomationException("submission_uncertain");
             var frame = BeforeSubmit(run, cancellation);
             if (ReadValue(frame.Elements[run.EditId]) != run.Prompt) throw new ImageAutomationException("user_changed_composer");
-            var parent = frame.Nodes.Single(x => x.Id == run.EditId).ParentId;
+            var parent = NativeImagePage.ComposerRow(frame.Nodes, frame.Nodes.Single(x => x.Id == run.EditId));
             var send = frame.Nodes.Where(x => x.ParentId == parent && x.Role == "Button" && x.Visible && x.Enabled && x.Name is "发送" or "Send" or "Send prompt" or "Send message").ToArray();
             if (send.Length != 1) throw new ImageAutomationException("image_surface_unavailable");
             RequireWindow(run.Target, cancellation);
@@ -179,6 +221,11 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
     {
         var run = Cast(conversation);
         var elapsed = Stopwatch.StartNew();
+        // The Images gallery briefly renders an optimistic user turn, then
+        // replaces the h4 when the new conversation is persisted. Observe
+        // one stable ID before binding it. Never rebind a confirmed turn.
+        string? pendingHeading = null;
+        var pendingSince = TimeSpan.Zero;
         string? stableId = null;
         var stableSince = TimeSpan.Zero;
         while (elapsed.Elapsed < TimeSpan.FromMinutes(8))
@@ -193,13 +240,22 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
                     remaining < TimeSpan.FromSeconds(3) ? remaining : TimeSpan.FromSeconds(3));
                 if (frame.DocumentId != run.DocumentId || HasLogin(frame.Nodes)) throw new ImageAutomationException("conversation_changed");
                 var ownUser = NativeImageEvidence.FindUserTurnByHash(frame.Nodes, run.Before, run.PromptSha256, run.UserId, run.UserHeadingId);
-                if (ownUser is not null) { run.UserId = ownUser.TextId; run.UserHeadingId = ownUser.HeadingId; }
+                if (run.UserHeadingId is null && pendingHeading != ownUser?.HeadingId)
+                {
+                    pendingHeading = ownUser?.HeadingId;
+                    pendingSince = elapsed.Elapsed;
+                }
+                if (ownUser is not null && (run.UserHeadingId is not null || elapsed.Elapsed - pendingSince >= TimeSpan.FromSeconds(3)))
+                {
+                    run.UserId = ownUser.TextId;
+                    run.UserHeadingId = ownUser.HeadingId;
+                }
                 if (run.UserId is null && elapsed.Elapsed > TimeSpan.FromSeconds(20)) throw new ImageAutomationException("conversation_changed");
                 var result = NativeImageEvidence.FindByHash(frame.Nodes, run.Before, run.PromptSha256, run.UserId, run.UserHeadingId);
                 if (run.Result is not null && result is not null && !NativeImageEvidence.SameResponse(result, run.Result))
                     throw new ImageAutomationException("conversation_changed");
                 var generating = frame.Nodes.Any(x => x.Visible && NativeImageEvidence.IsGenerating(x.Name));
-                if (result is not null && !generating)
+                if (run.UserHeadingId is not null && result is not null && !generating)
                 {
                     var image = frame.Nodes.Single(x => x.Id == result.ImageId);
                     var signature = result.ImageId + ":" + result.ActionId + ":" + result.AssistantId + ":" + result.UserHeadingId + ":" + image.Width + "x" + image.Height;
@@ -212,7 +268,6 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
         }
         throw new ImageAutomationException("generation_timeout");
     }
-
     public async Task<string> DownloadOriginalAsync(PreparedImageConversation conversation, string ownedDirectory, CancellationToken cancellation)
     {
         var run = Cast(conversation);
@@ -276,13 +331,25 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
                 return new(dialogId, () => SaveOwnedDialog(dialogId), SaveControlsReady(controls));
             }
         }
+        static bool VisibleFileName(AutomationElement edit, AutomationElement dialog)
+        {
+            if (edit.Properties.IsOffscreen.TryGetValue(out var offscreen)) return !offscreen;
+            // The native Win32 filename edit on Windows 11 omits UIA_IsOffscreen.
+            // Only accept a visible child HWND in this exact owned Save As dialog.
+            var handle = edit.Properties.NativeWindowHandle.ValueOrDefault;
+            var owner = dialog.Properties.NativeWindowHandle.ValueOrDefault;
+            return handle != 0 && owner != 0 && IsChild(owner, handle) && IsWindowVisible(handle)
+                && edit.BoundingRectangle is { Width: > 0, Height: > 0 };
+        }
         (AutomationElement? Edit, AutomationElement? Save) ReadSaveControls(AutomationElement dialog)
         {
             var edits = dialog.FindAllDescendants(x => x.ByControlType(ControlType.Edit))
-                .Where(x => !x.IsOffscreen && (x.AutomationId == "1001"
-                    || x.Name is "文件名(N):" or "文件名:" or "File name:" or "File name")).ToArray();
+                .Where(x => (x.Properties.AutomationId.ValueOrDefault == "1001"
+                    || x.Properties.Name.ValueOrDefault is "文件名(N):" or "文件名:" or "File name:" or "File name")
+                    && VisibleFileName(x, dialog)).ToArray();
             var save = dialog.FindAllDescendants(x => x.ByControlType(ControlType.Button))
-                .Where(x => !x.IsOffscreen && x.AutomationId == "1" && x.Name is "保存(S)" or "保存" or "Save" or "&Save").ToArray();
+                .Where(x => x.Properties.AutomationId.ValueOrDefault == "1" && x.Properties.IsOffscreen.TryGetValue(out var offscreen)
+                    && !offscreen && x.Properties.Name.ValueOrDefault is "保存(S)" or "保存" or "Save" or "&Save").ToArray();
             if (edits.Length > 1 || save.Length > 1) throw new ImageAutomationException("download_dialog_unavailable");
             return (edits.SingleOrDefault(), save.SingleOrDefault());
         }
@@ -300,7 +367,13 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
                     throw new ImageAutomationException("download_dialog_unavailable");
                 var controls = ReadSaveControls(dialog);
                 if (!SaveControlsReady(controls)) throw new ImageAutomationException("download_dialog_unavailable");
-                SetValue(run.Target, controls.Edit!, destination, cancellation);
+                windowAccess.Perform(run.Target, cancellation, () =>
+                {
+                    var edit = controls.Edit!;
+                    if (!edit.IsEnabled || !VisibleFileName(edit, dialog) || edit.Patterns.Value.Pattern.IsReadOnly.Value)
+                        throw new ImageAutomationException("download_dialog_unavailable");
+                    edit.Patterns.Value.Pattern.SetValue(destination);
+                });
                 if (ReadValue(controls.Edit!) != destination) throw new ImageAutomationException("download_dialog_unavailable");
                 cancellation.ThrowIfCancellationRequested();
                 Invoke(run.Target, controls.Save!, cancellation);
@@ -450,7 +523,7 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
         var value = edit.Patterns.Value.Pattern.Value.Value;
         if (!NativeComposerValue.HasClass(edit.Properties.ClassName.ValueOrDefault ?? "", "ProseMirror")) return value;
         var placeholder = edit.Name;
-        if (placeholder.Length is 0 or > 256 || value != placeholder + "\n") return value;
+        if (placeholder.Length is 0 or > 256 || (value != placeholder + "\n" && value != "\n")) return value;
         automation ??= new UIA3Automation { ConnectionTimeout = TimeSpan.FromSeconds(2), TransactionTimeout = TimeSpan.FromSeconds(2) };
         var walker = automation.TreeWalkerFactory.GetRawViewWalker();
         var queue = new Queue<(AutomationElement Element, string? Parent)>();
@@ -576,7 +649,7 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
             var role = element.ControlType.ToString();
             // Only transient, bounded matching values; account fields, edit values and arbitrary message text are never exported.
             var name = "";
-            if (role is "Button" or "Text" or "MenuItem" or "Window" or "Group" or "Hyperlink")
+            if (role is "Button" or "Text" or "Menu" or "MenuItem" or "Window" or "Group" or "Hyperlink" or "TabItem" or "Edit")
             {
                 var label = element.Name;
                 if (role == "Group" && label.Length != 0) namedGroups.Add(id);
@@ -626,7 +699,10 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
         || NativeImageEvidence.IsPreviewClose(label)
         || NativeImageEvidence.IsGeneratedImageLabel(label)
         || NativeImageEvidence.IsGenerating(label) || IsPreviewDialog(label)
-        || label is "图像" or "Images" or "切换模式，当前模式：ChatGPT" or "Switch mode, current mode: ChatGPT"
+        || NativeImagePreparation.IsCodexName(label) || NativeImagePreparation.IsChatOption(label)
+        || label is "显示侧边栏" or "Show sidebar" or "更多" or "More"
+            or "我的图像" or "My images" or "My Images" or "描述新图像" or "Describe a new image" or "Describe an image"
+            or "图像" or "Images" or "切换模式，当前模式：ChatGPT" or "Switch mode, current mode: ChatGPT"
             or "选择 ChatGPT 模型" or "Choose a ChatGPT model" or "Select ChatGPT model" or "登录" or "注册" or "Log in" or "Sign up"
             or "发送" or "Send" or "Send prompt" or "Send message"
             or "你说：" or "You said:" or "ChatGPT 说：" or "ChatGPT said:";
@@ -648,11 +724,22 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
             // can be selected. Unknown provider failures and multiple valid surfaces
             // remain ambiguous; package identity and enumeration order are insufficient.
             var qualified = new List<NativeImageTarget>();
+            var codex = new List<NativeImageTarget>();
             foreach (var candidate in targets)
             {
                 var candidateProbe = read(candidate);
-                if (candidateProbe.Available) qualified.Add(candidate);
+                if (candidateProbe.Available && candidateProbe.Reason == "codex_source") codex.Add(candidate);
+                else if (candidateProbe.Available) qualified.Add(candidate);
                 else if (candidateProbe.Reason != "chatgpt_mode_required") return candidateProbe;
+            }
+            // The File > New Window command belongs to a process, not a
+            // conversation. Identical Codex sources from one process can
+            // launch it. No existing window receives text or navigation.
+            if (qualified.Count == 0 && codex.Count > 0)
+            {
+                if (codex.Select(x => (x.ProcessId, x.Started)).Distinct().Count() != 1)
+                    throw new ImageAutomationException("ambiguous_chatgpt_windows");
+                qualified.Add(codex.MaxBy(x => x.Handle)!);
             }
             if (qualified.Count == 0) return new(false, "chatgpt_mode_required");
             if (qualified.Count != 1) throw new ImageAutomationException("ambiguous_chatgpt_windows");
@@ -661,15 +748,19 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
         }
         var probe = read(target);
         if (probe.Available) sourceTarget = target;
-        return probe;
+        return probe.Available && probe.Reason == "codex_source" ? new(true, "ready") : probe;
     }
 
     ImageSurfaceProbe ProbeTarget(NativeImageTarget target, CancellationToken cancellation)
     {
         var frame = Capture(target, cancellation);
-        if (!ChatGptProduct(frame) || GlobalImages(frame.Nodes) is null)
+        var available = !HasLogin(frame.Nodes) && (NativeImagePreparation.HasCodex(frame.Nodes)
+            || ImageHome(frame) || ChatGptProduct(frame) && (GlobalImages(frame.Nodes) is not null
+                || NativeImagePreparation.Button(frame.Nodes, "更多", "More") is not null));
+        if (!available)
             return new(false, ProbeUnavailableReason(frame.Nodes, WritableEdit(frame) is not null, InputDesktopReadable()));
-        return IsIconic(target.Handle) ? new(false, "image_surface_unavailable") : new(true, "ready");
+        if (IsIconic(target.Handle)) return new(false, "image_surface_unavailable");
+        return new(true, NativeImagePreparation.HasCodex(frame.Nodes) ? "codex_source" : "ready");
     }
 
     NativeImageTarget Discover(CancellationToken cancellation)
@@ -711,39 +802,45 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
             var walker = automation.TreeWalkerFactory.GetControlViewWalker();
             var nodes = new List<NativeMenuNode>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            var queue = new Queue<(AutomationElement Element, string? Parent)>();
-            queue.Enqueue((root, null));
+            // Fetch the native menu controls first, then include their real
+            // ancestors and all documents. Reading an entire conversation here
+            // can outlast the transient File menu on a large Codex thread.
+            var rootId = ReadRuntimeId(root, "independent_window_unavailable");
             var watch = Stopwatch.StartNew();
-            while (queue.TryDequeue(out var item))
+            var controls = root.FindAllDescendants(cf => cf.ByControlType(ControlType.Document)
+                .Or(cf.ByControlType(ControlType.MenuBar)).Or(cf.ByControlType(ControlType.Menu)).Or(cf.ByControlType(ControlType.MenuItem)));
+            foreach (var control in controls)
             {
-                cancellation.ThrowIfCancellationRequested();
-                if (nodes.Count >= 4096 || watch.Elapsed > TimeSpan.FromSeconds(3)) throw new ImageAutomationException("independent_window_unavailable");
-                var element = item.Element;
-                var id = ReadRuntimeId(element, "independent_window_unavailable");
-                if (!seen.Add(id)) throw new ImageAutomationException("independent_window_unavailable");
-                elements[id] = element;
-                var role = element.ControlType.ToString();
-                var name = "";
-                if (role is "Menu" or "MenuItem")
+                var element = control;
+                for (var depth = 0; ; depth++)
                 {
-                    var label = element.Name;
-                    if (label is "文件" or "File" or "新建窗口" or "New Window") name = label;
-                }
-                var availability = ReadAvailability(element.Properties.IsOffscreen, element.Properties.IsEnabled);
-                var automationId = element.Properties.AutomationId.ValueOrDefault ?? "";
-                if (automationId is not ("application-menu-content" or "application-menu-trigger-file-menu" or "application-menu-trigger-edit-menu"
-                    or "application-menu-trigger-view-menu" or "application-menu-trigger-help-menu")) automationId = "";
-                var ariaRole = element.Properties.AriaRole.ValueOrDefault == "menubar" ? "menubar" : "";
-                nodes.Add(new(new(id, item.Parent, role, name, availability.Visible, availability.Enabled),
-                    element.Patterns.ExpandCollapse.IsSupported, element.Patterns.Invoke.IsSupported, automationId, ariaRole));
-                var child = walker.GetFirstChild(element);
-                while (child is not null)
-                {
-                    queue.Enqueue((child, id));
-                    if (queue.Count > 4096) throw new ImageAutomationException("independent_window_unavailable");
-                    child = walker.GetNextSibling(child);
+                    cancellation.ThrowIfCancellationRequested();
+                    if (depth >= 64 || nodes.Count >= 4096 || watch.Elapsed > TimeSpan.FromSeconds(4))
+                        throw new ImageAutomationException("independent_window_unavailable");
+                    var id = ReadRuntimeId(element, "independent_window_unavailable");
+                    if (!seen.Add(id)) break;
+                    var parent = id == rootId ? null : walker.GetParent(element) ?? throw new ImageAutomationException("independent_window_unavailable");
+                    var parentId = parent is null ? null : ReadRuntimeId(parent, "independent_window_unavailable");
+                    elements[id] = element;
+                    var role = element.ControlType.ToString();
+                    var name = "";
+                    if (role is "Menu" or "MenuItem")
+                    {
+                        var label = element.Name;
+                        if (label is "文件" or "File" or "新建窗口" or "New Window") name = label;
+                    }
+                    var availability = ReadAvailability(element.Properties.IsOffscreen, element.Properties.IsEnabled);
+                    var automationId = element.Properties.AutomationId.ValueOrDefault ?? "";
+                    if (automationId is not ("application-menu-content" or "application-menu-trigger-file-menu" or "application-menu-trigger-edit-menu"
+                        or "application-menu-trigger-view-menu" or "application-menu-trigger-help-menu")) automationId = "";
+                    var ariaRole = element.Properties.AriaRole.ValueOrDefault == "menubar" ? "menubar" : "";
+                    nodes.Add(new(new(id, parentId, role, name, availability.Visible, availability.Enabled),
+                        element.Patterns.ExpandCollapse.IsSupported, element.Patterns.Invoke.IsSupported, automationId, ariaRole));
+                    if (parent is null) break;
+                    element = parent;
                 }
             }
+            if (!seen.Contains(rootId)) throw new ImageAutomationException("independent_window_unavailable");
             return nodes;
         }
         NativeWindowMenu.CreateWindow(ReadMenu, id =>
@@ -757,7 +854,12 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
             windowAccess.Perform(target, cancellation, () =>
             {
                 cancellation.ThrowIfCancellationRequested();
-                pattern.Expand();
+                var state = pattern.ExpandCollapseState.Value;
+                if (state == ExpandCollapseState.Expanded) return;
+                if (state != ExpandCollapseState.Collapsed)
+                    throw new ImageAutomationException("independent_window_unavailable");
+                try { pattern.Expand(); }
+                catch (InvalidOperationException) { throw new ImageAutomationException("independent_window_unavailable"); }
             });
         }, id =>
         {
@@ -815,7 +917,17 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
     void RequireWindow(NativeImageTarget target, CancellationToken cancellation) => windowAccess.Require(target, cancellation);
 
     void RefreshBlankWindow(NativeImageTarget target, CancellationToken cancellation)
-        => NativeImageWindowLayout.Refresh(target, windowAccess, current =>
+    {
+        // Some maximized Electron windows keep a blank renderer until their
+        // first normal-to-maximized transition. This handles only the new HWND.
+        if (IsZoomed(target.Handle))
+        {
+            windowAccess.Perform(target, cancellation, () => ShowWindowAsync(target.Handle, 9));
+            try { Task.Delay(650, cancellation).GetAwaiter().GetResult(); }
+            finally { windowAccess.Perform(target, CancellationToken.None, () => ShowWindowAsync(target.Handle, 3)); }
+            return;
+        }
+        NativeImageWindowLayout.Refresh(target, windowAccess, current =>
         {
             if (!GetWindowRect(current.Handle, out var bounds)) throw new ImageAutomationException("image_surface_unavailable");
             return new(bounds.Left, bounds.Top, checked(bounds.Right - bounds.Left), checked(bounds.Bottom - bounds.Top));
@@ -824,6 +936,7 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
             if (!SetWindowPos(current.Handle, 0, bounds.Left, bounds.Top, bounds.Width, bounds.Height, NativeImageWindowLayout.PositionFlags))
                 throw new ImageAutomationException("image_surface_unavailable");
         }, token => Task.Delay(TimeSpan.FromMilliseconds(500), token).GetAwaiter().GetResult(), cancellation);
+    }
 
     internal static bool OwnedSaveDialog(nint window, nint targetWindow, Func<nint, nint> owner)
     {
@@ -856,8 +969,13 @@ public sealed class WindowsImageSurface : IImageAutomationSurface
     public void Dispose() { lock (uiGate) { automation?.Dispose(); automation = null; } }
 
     delegate bool EnumWindowProc(nint window, nint parameter);
+    [DllImport("wtsapi32.dll", ExactSpelling = true)] static extern bool WTSQuerySessionInformationW(nint server, int sessionId, int infoClass, out nint buffer, out int bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(nint buffer);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowProc callback, nint parameter);
+    [DllImport("user32.dll")] static extern bool IsChild(nint parent, nint child);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint window, int command);
+    [DllImport("user32.dll")] static extern bool IsZoomed(nint window);
     [DllImport("user32.dll")] static extern bool IsIconic(nint window);
     [StructLayout(LayoutKind.Sequential)]
     struct WindowRect { public int Left, Top, Right, Bottom; }

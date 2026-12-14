@@ -85,4 +85,29 @@ public sealed class NativeImagePageTests
         new("composer-wrap", "main", "Group", ""), new("composer-row", "composer-wrap", "Group", ""),
         new("composer", "composer-row", "Edit", ""), new("model", "composer-row", "Button", "选择 ChatGPT 模型")
     ];
+
+    [Fact]
+    public void More_menu_can_close_only_if_gallery_and_image_composer_are_linked()
+    {
+        var modern = Home().Where(n => n.Id != "images-nav")
+            .Select(n => n.Id == "composer" ? n with { Name = "描述新图像" } : n)
+            .Append(new NativeImageNode("tabs", "main", "Tab", ""))
+            .Append(new NativeImageNode("mine", "tabs", "TabItem", "我的图像")).ToArray();
+        Assert.True(NativeImagePage.IsHome(modern, "composer"));
+        Assert.False(NativeImagePage.IsHome(modern.Select(n => n.Id == "composer" ? n with { Name = "随心输入" } : n).ToArray(), "composer"));
+        Assert.False(NativeImagePage.IsHome(modern.Select(n => n.Id == "tabs" ? n with { ParentId = "rail" } : n).ToArray(), "composer"));
+        Assert.False(NativeImagePage.IsHome(modern.Append(new NativeImageNode("mine2", "tabs", "TabItem", "我的图像")).ToArray(), "composer"));
+    }
+
+    [Fact]
+    public void Long_gallery_prompt_uses_the_send_row_above_the_single_child_scroll_frame()
+    {
+        var longEditor = Home().Select(n => n.Id == "composer" ? n with { Name = "描述新图像", ParentId = "scroll" } : n)
+            .Append(new NativeImageNode("scroll", "composer-row", "Group", ""))
+            .Append(new NativeImageNode("send", "composer-row", "Button", "发送")).ToArray();
+        Assert.True(NativeImagePage.IsHome(longEditor, "composer"));
+        Assert.Equal("composer-row", NativeImagePage.ComposerRow(longEditor, longEditor.Single(n => n.Id == "composer")));
+        Assert.False(NativeImagePage.IsHome(longEditor.Append(new NativeImageNode("other", "scroll", "Text", "")).ToArray(), "composer"));
+        Assert.False(NativeImagePage.IsHome(longEditor.Select(n => n.Id == "scroll" ? n with { Name = "other" } : n).ToArray(), "composer"));
+    }
 }

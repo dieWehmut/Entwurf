@@ -79,4 +79,15 @@ public sealed class NativeComposerValueTests
         new("break", "paragraph", "Text", "\n", "ProseMirror-trailingBreak", "description"),
         new("hint", "wrapper", "Text", hint, "", "description")
     ];
+
+    [Fact]
+    public void A_hidden_hint_requires_the_exact_single_marked_empty_paragraph()
+    {
+        var nodes = Empty().Where(n => n.Id is not ("wrapper" or "hint"))
+            .Select(n => n.Id == "paragraph" ? n with { ClassName = "placeholder before:composer-placeholder" } : n).ToArray();
+        Assert.Equal("", NativeComposerValue.Read("\n", Hint, nodes));
+        Assert.Equal("\n", NativeComposerValue.Read("\n", Hint, nodes.Select(n => n.Id == "paragraph" ? n with { ClassName = "" } : n).ToArray()));
+        Assert.Equal(" \n", NativeComposerValue.Read(" \n", Hint, nodes));
+        Assert.Equal("\n", NativeComposerValue.Read("\n", Hint, nodes.Append(new NativeComposerNode("extra", "paragraph", "Text", " ", "")).ToArray()));
+    }
 }
