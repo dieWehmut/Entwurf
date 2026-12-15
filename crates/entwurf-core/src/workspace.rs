@@ -353,8 +353,13 @@ impl Workspace {
         ir.touch();
         // This first content report never implies layout approval. Pending
         // reviews and source/parser failures survive as ordinary blockers.
-        let report =
-            crate::validate::validate_ir(&ir, &crate::validate::ValidationOptions::default())?;
+        let report = crate::validate::validate_ir(
+            &ir,
+            &crate::validate::ValidationOptions {
+                project: Some(self.paths.clone()),
+                ..Default::default()
+            },
+        )?;
         let passing = report.is_passing();
         let mut project = self.project.clone();
         let id = project.save_version(task_id, ir, VersionReason::ManualSnapshot)?;
@@ -386,12 +391,12 @@ impl Workspace {
         options: &IngestOptions,
     ) -> Result<WorkspaceSnapshot> {
         let mut ir = self.baseline(task_id, base)?;
-        let source = ir
+        let source_index = ir
             .sources
             .iter()
-            .find(|s| s.id == source_id)
-            .cloned()
+            .position(|s| s.id == source_id)
             .ok_or_else(|| invalid("unknown source"))?;
+        let source = ir.sources[source_index].clone();
         let removed: BTreeSet<_> = ir
             .nodes
             .iter()
@@ -418,11 +423,7 @@ impl Workspace {
                 "source names are ambiguous; reimport into a new task",
             ));
         }
-        let path = PathBuf::from(&source.stored_path);
-        let bytes = fs::read(&path).map_err(|e| EntwurfError::read(&path, e))?;
-        if crate::ingest::hash_bytes(&bytes) != source.content_hash {
-            return Err(invalid("retained original differs from imported hash"));
-        }
+        let (path, bytes) = self.paths.read_retained(&source)?;
         let mut options = options.clone();
         options.ocr_languages = Some(self.project.settings.ocr_languages.clone());
         let parsed = crate::ingest::ingest_source(source.clone(), &bytes, &path, &options)?;
@@ -431,8 +432,12 @@ impl Workspace {
             diagnostics: vec![],
         }
         .into_ir(&ir.project_id, task_id, &ir.title);
-        ir.sources.retain(|s| s.id != source_id);
-        ir.sources.extend(fresh.sources);
+        // Preserve the document order used by the study sheet planner.
+        ir.sources[source_index] = fresh
+            .sources
+            .into_iter()
+            .next()
+            .ok_or_else(|| invalid("missing reimported source"))?;
         ir.nodes.retain(|n| !removed.contains(&n.id));
         for n in &mut ir.nodes {
             if n.parent_id.as_ref().is_some_and(|id| removed.contains(id)) {
@@ -706,7 +711,7 @@ impl Workspace {
             .ok_or_else(|| invalid("unknown review item"))?;
         let id=item.node_id.ok_or_else(||invalid("source extraction is incomplete; reimport the source after fixing the parser/OCR dependency"))?;
         let mut evidence = ValidationReport::new();
-        crate::provenance::validate_provenance(&ir, &mut evidence);
+        crate::provenance::validate_provenance_at(&ir, &mut evidence, Some(&self.paths));
         if !evidence.is_passing() {
             return Err(invalid(
                 "source/formula evidence must be repaired before review can be confirmed",
@@ -766,6 +771,7 @@ impl Workspace {
                 .map(|meta| meta.visual_plan.clone());
         }
         options.validation.max_pages = self.project.style.paper.max_pages;
+        options.validation.project = Some(self.paths.clone());
         options
     }
     fn attach_repairs(
@@ -850,7 +856,7 @@ impl Workspace {
         let v = self.current(task_id)?.clone();
         let options = self.compile_options(task_id, &v.id, None);
         let mut report = ValidationReport::new();
-        crate::provenance::validate_provenance(&v.ir, &mut report);
+        crate::provenance::validate_provenance_at(&v.ir, &mut report, Some(&self.paths));
         for item in &v.ir.unverified {
             report.push("unresolved_review", Severity::Blocking, item.reason.clone());
         }

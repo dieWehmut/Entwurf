@@ -1,6 +1,5 @@
 //! External KnowledgeIR has no filesystem authority. Bind source evidence to
 //! retained project originals before invoking any provenance/content validator.
-use crate::files as fs;
 use crate::{
     error::{EntwurfError, Result},
     ir::*,
@@ -103,16 +102,6 @@ pub fn parse_and_bind(paths: &ProjectPaths, project: &Project, json: &str) -> Re
     crate::contracts::validate_json("knowledge-ir.schema.json", &value)?;
     let mut ir: KnowledgeIr = serde_json::from_value(value).map_err(|e| invalid(e.to_string()))?;
     references(&ir)?;
-    let root = fs::canonicalize(&paths.root).map_err(|e| EntwurfError::read(&paths.root, e))?;
-    let source_root = root.join("sources");
-    // Reject even a project sources-directory symlink before any file reads.
-    if fs::canonicalize(&source_root).map_err(|e| EntwurfError::read(&source_root, e))?
-        != source_root
-    {
-        return Err(invalid(
-            "retained source directory is outside project-owned storage",
-        ));
-    }
     for source in &mut ir.sources {
         // The incoming path and transcript are never read or used as evidence.
         let candidates: Vec<_> = project
@@ -141,28 +130,7 @@ pub fn parse_and_bind(paths: &ProjectPaths, project: &Project, json: &str) -> Re
                     source.original_name
                 ))
             })?;
-        if trusted.content_hash.len() != 64
-            || !trusted.content_hash.bytes().all(|b| b.is_ascii_hexdigit())
-        {
-            return Err(invalid("invalid retained source hash"));
-        }
-        let expected = source_root.join(&trusted.content_hash);
-        let resolved = fs::canonicalize(&trusted.stored_path)
-            .map_err(|e| EntwurfError::read(&trusted.stored_path, e))?;
-        if resolved != expected {
-            return Err(invalid(
-                "retained source is outside project-owned content-addressed storage",
-            ));
-        }
-        let mut file = fs::File::open(&resolved).map_err(|e| EntwurfError::read(&resolved, e))?;
-        let metadata = file
-            .metadata()
-            .map_err(|e| EntwurfError::read(&resolved, e))?;
-        if !metadata.is_file() || metadata.len() != trusted.byte_len {
-            return Err(invalid(
-                "retained source size differs from its imported identity",
-            ));
-        }
+        let (resolved, mut file) = paths.open_retained(trusted)?;
         let mut hash = Sha256::new();
         let mut buf = [0u8; 65536];
         loop {
@@ -184,7 +152,6 @@ pub fn parse_and_bind(paths: &ProjectPaths, project: &Project, json: &str) -> Re
         // Imported anchors/correction before-after payloads remain exact because
         // evidence is rebound under the imported source identity.
         source.id = id;
-        source.stored_path = resolved.to_string_lossy().into_owned();
     }
     Ok(ir)
 }

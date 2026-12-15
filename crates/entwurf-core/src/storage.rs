@@ -2,6 +2,7 @@
 
 use crate::files as fs;
 use std::collections::HashSet;
+use std::io::Read;
 #[cfg(not(feature = "browser"))]
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::contracts;
 use crate::error::{EntwurfError, Result};
-use crate::ir::KnowledgeIr;
+use crate::ir::{KnowledgeIr, SourceFile};
 use crate::project::{Project, TaskVersion};
 
 pub const PROJECT_FILE: &str = "project.json";
@@ -41,6 +42,98 @@ impl ProjectPaths {
     }
     pub fn sources_dir(&self) -> PathBuf {
         self.root.join("sources")
+    }
+    /// The hash, never a path supplied by an IR, selects a retained original.
+    /// Refuse a redirected directory or leaf before opening an existing file.
+    fn source_location(&self, digest: &str, creating: bool) -> Result<PathBuf> {
+        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(EntwurfError::InvalidInput(
+                "invalid retained source hash".into(),
+            ));
+        }
+        let root = fs::canonicalize(&self.root).map_err(|e| EntwurfError::read(&self.root, e))?;
+        let dir = root.join("sources");
+        let invalid = || {
+            EntwurfError::InvalidInput(
+                "retained source is outside project-owned content-addressed storage".into(),
+            )
+        };
+        #[cfg(not(feature = "browser"))]
+        if !fs::symlink_metadata(&dir)
+            .map_err(|e| EntwurfError::read(&dir, e))?
+            .is_dir()
+        {
+            return Err(invalid());
+        }
+        if fs::canonicalize(&dir).map_err(|e| EntwurfError::read(&dir, e))? != dir {
+            return Err(invalid());
+        }
+        let path = dir.join(digest);
+        #[cfg(not(feature = "browser"))]
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                if !meta.is_file() {
+                    return Err(invalid());
+                }
+                #[cfg(unix)]
+                if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+                    return Err(invalid());
+                }
+            }
+            Err(e) if creating && e.kind() == std::io::ErrorKind::NotFound => return Ok(path),
+            Err(e) => return Err(EntwurfError::read(&path, e)),
+        }
+        #[cfg(feature = "browser")]
+        if creating && !fs::exists(&path) {
+            return Ok(path);
+        }
+        if fs::canonicalize(&path).map_err(|e| EntwurfError::read(&path, e))? != path {
+            return Err(invalid());
+        }
+        Ok(path)
+    }
+    pub(crate) fn open_retained(&self, source: &SourceFile) -> Result<(PathBuf, fs::File)> {
+        // A portable project can use either slash convention. Older desktop
+        // projects retain an absolute location, which may predate a move.
+        // Check its shape only. Never follow it back to another workspace.
+        let stored = source.stored_path.replace('\\', "/");
+        let relative = format!("sources/{}", source.content_hash);
+        let location = Path::new(&source.stored_path);
+        let absolute = fs::path_is_absolute(location)
+            || (stored.starts_with(|c: char| c.is_ascii_alphabetic())
+                && stored.get(1..3) == Some(":/"));
+        let legacy = !fs::path_is_absolute(&self.root)
+            && location == self.sources_dir().join(&source.content_hash);
+        if stored.split('/').any(|part| part == "..")
+            || !(stored.strip_prefix("./").unwrap_or(&stored) == relative
+                || legacy
+                || (absolute && stored.ends_with(&format!("/{relative}"))))
+        {
+            return Err(EntwurfError::InvalidInput(
+                "invalid retained source location".into(),
+            ));
+        }
+        let path = self.source_location(&source.content_hash, false)?;
+        let file = fs::File::open(&path).map_err(|e| EntwurfError::read(&path, e))?;
+        let meta = file.metadata().map_err(|e| EntwurfError::read(&path, e))?;
+        if !meta.is_file() || meta.len() != source.byte_len {
+            return Err(EntwurfError::InvalidInput(
+                "retained source size differs from its imported identity".into(),
+            ));
+        }
+        Ok((path, file))
+    }
+    pub(crate) fn read_retained(&self, source: &SourceFile) -> Result<(PathBuf, Vec<u8>)> {
+        let (path, mut file) = self.open_retained(source)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|e| EntwurfError::read(&path, e))?;
+        if bytes.len() as u64 != source.byte_len || hash(&bytes) != source.content_hash {
+            return Err(EntwurfError::InvalidInput(
+                "retained original differs from imported hash".into(),
+            ));
+        }
+        Ok((path, bytes))
     }
     pub fn versions_dir(&self) -> PathBuf {
         self.root.join("versions")
@@ -497,9 +590,9 @@ pub fn copy_source(
         ));
     }
     paths.ensure()?;
-    let path = paths.sources_dir().join(actual_hash);
+    let path = paths.source_location(&actual_hash, true)?;
     write_immutable(&path, &bytes)?;
-    Ok(path)
+    Ok(paths.sources_dir().join(actual_hash))
 }
 
 #[cfg(not(feature = "browser"))]

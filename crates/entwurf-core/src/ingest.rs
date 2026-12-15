@@ -259,10 +259,18 @@ fn import_paths(
         }
         let stored = if let Some(project) = project {
             storage::copy_source(project, path, &source.content_hash, &source.original_name)?
+        } else if !fs::path_is_absolute(path) {
+            // An explicit standalone input may be relative. Resolve it once
+            // at ingestion so later validation never trusts a different cwd.
+            fs::canonicalize(path).map_err(|e| EntwurfError::read(path, e))?
         } else {
             path.clone()
         };
-        source.stored_path = stored.display().to_string();
+        source.stored_path = if project.is_some() && !fs::path_is_absolute(&stored) {
+            format!("sources/{}", source.content_hash)
+        } else {
+            stored.display().to_string()
+        };
         let ingested = ingest_source(source, &bytes, &stored, options)?;
         report.diagnostics.extend(ingested.diagnostics.clone());
         report.sources.push(ingested);

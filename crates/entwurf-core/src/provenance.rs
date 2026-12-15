@@ -7,16 +7,30 @@ fn blocked(report: &mut ValidationReport, code: &str, message: impl Into<String>
     report.push(code, Severity::Blocking, message);
 }
 pub fn validate_provenance(ir: &KnowledgeIr, report: &mut ValidationReport) {
+    validate_provenance_at(ir, report, None);
+}
+pub(crate) fn validate_provenance_at(
+    ir: &KnowledgeIr,
+    report: &mut ValidationReport,
+    project: Option<&crate::storage::ProjectPaths>,
+) {
     let mut data = BTreeMap::new();
     for source in &ir.sources {
-        match fs::read(&source.stored_path) {
-            Ok(bytes)
-                if bytes.len() as u64 == source.byte_len
-                    && hash_bytes(&bytes) == source.content_hash =>
-            {
+        let bytes = match project {
+            Some(paths) => paths.read_retained(source).ok().map(|(_, bytes)| bytes),
+            None if fs::path_is_absolute(std::path::Path::new(&source.stored_path)) => {
+                fs::read(&source.stored_path).ok().filter(|bytes| {
+                    bytes.len() as u64 == source.byte_len
+                        && hash_bytes(bytes) == source.content_hash
+                })
+            }
+            None => None,
+        };
+        match bytes {
+            Some(bytes) => {
                 data.insert(source.id.as_str(), bytes);
             }
-            _ => blocked(
+            None => blocked(
                 report,
                 "source_integrity",
                 format!(

@@ -1,6 +1,16 @@
 //! File boundary shared by native workspaces and a single browser worker.
 //! Browser bytes are persisted transactionally by the host in IndexedDB.
 
+/// The wasm32-unknown-unknown target does not classify a leading slash as
+/// absolute. Our browser filesystem always uses absolute POSIX paths.
+pub(crate) fn path_is_absolute(path: &std::path::Path) -> bool {
+    if cfg!(feature = "browser") {
+        path.to_str().is_some_and(|s| s.starts_with('/'))
+    } else {
+        path.is_absolute()
+    }
+}
+
 #[cfg(not(feature = "browser"))]
 pub use std::fs::*;
 #[cfg(not(feature = "browser"))]
@@ -193,6 +203,8 @@ mod memory {
         #[test]
         fn untrusted_names_cannot_escape_virtual_storage() {
             reset();
+            assert!(super::super::path_is_absolute(Path::new("/projects/one")));
+            assert!(!super::super::path_is_absolute(Path::new("sources/one")));
             for path in [
                 "relative.md",
                 "/projects/../secret",

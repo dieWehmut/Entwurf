@@ -11,6 +11,9 @@ use crate::model::LayoutDocument;
 
 #[derive(Debug, Clone)]
 pub struct ValidationOptions {
+    /// Where the active workspace keeps its originals. Standalone inputs
+    /// must already have an absolute path supplied by their importer.
+    pub project: Option<crate::storage::ProjectPaths>,
     pub minimum_font_pt: f32,
     pub minimum_contrast: f32,
     pub require_critical_anchors: bool,
@@ -21,6 +24,7 @@ pub struct ValidationOptions {
 impl Default for ValidationOptions {
     fn default() -> Self {
         Self {
+            project: None,
             minimum_font_pt: 8.0,
             minimum_contrast: 4.5,
             require_critical_anchors: true,
@@ -176,7 +180,7 @@ pub fn validate_ir(ir: &KnowledgeIr, options: &ValidationOptions) -> Result<Vali
             );
         }
     }
-    crate::provenance::validate_provenance(ir, &mut report);
+    crate::provenance::validate_provenance_at(ir, &mut report, options.project.as_ref());
     report.metrics.insert("nodes".into(), ir.nodes.len() as f64);
     report
         .metrics

@@ -13,7 +13,7 @@ use crate::error::{EntwurfError, Result};
 use crate::ir::{new_id, KnowledgeIr, StyleSpec, TaskState, ValidationReport};
 use crate::layout::{layout, LayoutOptions};
 use crate::model::LayoutDocument;
-use crate::validate::{validate_ir, ValidationOptions};
+use crate::validate::validate_ir;
 
 impl Default for ProjectSettings {
     fn default() -> Self {
@@ -285,7 +285,7 @@ impl Project {
             .ok_or_else(|| EntwurfError::TaskNotFound(format!("version {version_id}")))?;
         let artifacts = crate::compiler::compile(&ir, &self.style, options)?;
         let document = layout(&ir, &self.style, &LayoutOptions::from_style(&self.style))?;
-        let report = validate_ir(&ir, &ValidationOptions::default())?;
+        let report = validate_ir(&ir, &options.validation)?;
         let paths = ArtifactPaths {
             svg: artifacts
                 .svg_paths
