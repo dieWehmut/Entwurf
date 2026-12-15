@@ -64,6 +64,9 @@ async function nativeFixture(page: Page, exportFailure = false, delayedStyle = f
 const nav = (page: Page, label: string) => page.getByRole('navigation').getByRole('button', { name: new RegExp(`^${label}`) }).click();
 test('browser without IPC selects its own persistent workspace', async ({ page }) => {
   await page.goto('/'); await expect(page).toHaveTitle('Entwurf · 可验证知识图');
+  await expect(page.getByLabel('笔记内容', { exact: true })).toBeEnabled({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: '浏览器项目', exact: true })).not.toBeVisible();
+  await page.getByRole('button', { name: '创建项目', exact: true }).click();
   await expect(page.getByRole('heading', { name: '浏览器项目', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '打开项目' })).toBeEnabled();
 });
