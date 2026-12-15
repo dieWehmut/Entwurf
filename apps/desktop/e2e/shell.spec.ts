@@ -86,7 +86,7 @@ test('compact shell keeps real browser tasks, keyboard menus, drafts and setting
   await expect(page.getByRole('button', { name: '切换到任务 随机事件与样本空间', exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: '切换任务侧栏', exact: true }).click();
+  await expect(page.getByRole('complementary', { name: '任务侧栏' })).toHaveCount(0);
   await page.screenshot({ path: '/tmp/entwurf-task8-qa/mobile-light.png', fullPage: false, animations: 'disabled' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.getByRole('button', { name: '切换任务侧栏', exact: true }).click();

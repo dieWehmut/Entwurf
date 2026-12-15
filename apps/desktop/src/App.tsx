@@ -20,10 +20,8 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [history, setHistory] = useState<{ pages: PageId[]; index: number }>({ pages: ["project"], index: 0 });
   const page = history.pages[history.index];
-  const [sidebarOpen, setSidebarOpen] = useState(() => {
-    const saved = localStorage.getItem("entwurf.task-sidebar.v1");
-    return saved === null ? window.innerWidth > 760 : saved === "open";
-  });
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    window.innerWidth > 760 && localStorage.getItem("entwurf.task-sidebar.v1") !== "closed");
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [busy, setBusy] = useState<string | null>(client.available ? "连接本地工作区…" : null);
@@ -57,7 +55,17 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
     return () => { alive = false; };
   }, [client]);
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem("entwurf.theme", theme); }, [theme]);
-  useEffect(() => { localStorage.setItem("entwurf.task-sidebar.v1", sidebarOpen ? "open" : "closed"); }, [sidebarOpen]);
+  useEffect(() => {
+    // On a narrow screen this panel overlays the composer. Keep the desktop
+    // preference separate and let mobile users open the panel when needed.
+    const media = window.matchMedia("(max-width: 760px)");
+    const resize = () => setSidebarOpen(!media.matches && localStorage.getItem("entwurf.task-sidebar.v1") !== "closed");
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
+  useEffect(() => {
+    if (window.innerWidth > 760) localStorage.setItem("entwurf.task-sidebar.v1", sidebarOpen ? "open" : "closed");
+  }, [sidebarOpen]);
   useEffect(() => { document.scrollingElement?.scrollTo({ top: 0, left: 0 }); }, [page]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); if (!working.current) setCommandOpen(o => !o); } };
