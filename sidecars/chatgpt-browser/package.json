@@ -3,6 +3,9 @@
   "version": "0.1.1",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test test/*.test.mjs" },
-  "devDependencies": { "jsdom": "25.0.1" }
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:chromium": "node test/offline-chromium.mjs"
+  },
+  "devDependencies": { "jsdom": "25.0.1", "ws": "8.22.1" }
 }
