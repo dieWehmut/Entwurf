@@ -34,8 +34,8 @@ type VersionArgs = TaskArgs & { baseVersionId: string };
 export interface Commands {
   automation_access: [undefined, { token: string; base_url: string }];
   open_automation_setup: [undefined, null];
-  import_generated_image: [{ taskId: string; baseVersionId: string; runId: string; promptSha256: string; bytes: number[]; expectedSha256: string; mimeType: string }, WorkspaceSnapshot];
-  generated_image_bytes: [{ taskId: string; imageId: string }, number[]];
+  import_generated_image: [{ taskId: string; baseVersionId: string; runId: string; promptSha256: string; bytes: number[] | Uint8Array; expectedSha256: string; mimeType: string }, WorkspaceSnapshot];
+  generated_image_bytes: [{ taskId: string; imageId: string }, number[] | Uint8Array];
   bootstrap: [undefined, Capabilities];
   workspace_snapshot: [{ taskId?: string }, WorkspaceSnapshot];
   create_project: [{ root: string; name: string }, WorkspaceSnapshot];
@@ -67,6 +67,7 @@ export interface Commands {
   choose_ir_file: [undefined, string | null];
   copy_prompt: [TaskArgs, null];
   open_chatgpt: [undefined, null];
+  open_chatgpt_images: [undefined, null];
   open_export: [TaskArgs & { kind: "svg" | "png" | "pdf" | "ir" | "manifest"; index?: number }, null];
 }
 export interface WorkspaceClient {

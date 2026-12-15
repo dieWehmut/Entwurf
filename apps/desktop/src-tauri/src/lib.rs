@@ -775,6 +775,17 @@ async fn open_phone_pairing(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn open_chatgpt_images(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    companion::native_origin(&window)?;
+    app.opener()
+        .open_url("https://chatgpt.com/images", None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn open_chatgpt() -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -845,6 +856,7 @@ pub fn run() {
             automation_access,
             open_automation_setup,
             open_phone_pairing,
+            open_chatgpt_images,
             open_chatgpt
         ])
         .run(tauri::generate_context!())

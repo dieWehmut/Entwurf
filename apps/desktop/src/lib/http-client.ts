@@ -78,6 +78,7 @@ export function createHttpClient(initial: Capabilities & { session_token: string
         await navigator.clipboard.writeText(snapshot.handoff.markdown); return null;
       }
       case "open_chatgpt": window.open("https://chatgpt.com/", "_blank", "noopener,noreferrer"); return null;
+      case "open_chatgpt_images": window.open("https://chatgpt.com/images", "_blank", "noopener,noreferrer"); return null;
       case "open_export": {
         const { taskId, kind, index = 0 } = args as Commands["open_export"][0];
         const snapshot = await command("workspace_snapshot", { taskId }) as WorkspaceSnapshot;

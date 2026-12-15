@@ -103,6 +103,7 @@ export function createBrowserClient(): WorkspaceClient {
         await navigator.clipboard.writeText(snapshot.handoff.markdown); return null;
       }
       case "open_chatgpt": window.open("https://chatgpt.com/", "_blank", "noopener,noreferrer"); return null;
+      case "open_chatgpt_images": window.open("https://chatgpt.com/images", "_blank", "noopener,noreferrer"); return null;
       case "open_export": {
         const { path, bytes } = await request<{ path: string; bytes: Uint8Array }>({ type: "artifact", args });
         if (!path) throw new Error("此版本尚无对应导出文件，请先导出。");
