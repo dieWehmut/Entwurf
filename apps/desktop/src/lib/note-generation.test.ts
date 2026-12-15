@@ -8,7 +8,7 @@ const input: NoteRequest = {
   instruction: "请突出细胞核", paths: [], styleId: noteStyles[0].id, custom: "墨绿色",
   sources: [{ id: "a", name: "细胞.md", taskTitle: "不应外发的标题", kind: "md", text: "细胞核保存遗传信息" }],
 };
-function environment(options: { busy?: boolean; lost?: boolean; swapped?: boolean; badVersion?: boolean } = {}) {
+function environment(options: { busy?: boolean; lost?: boolean; swapped?: boolean; badVersion?: boolean; provider?: string; switchProvider?: boolean } = {}) {
   const versioned = fixture();
   const task = versioned.selected_task_id!;
   const version = versioned.current_version!.id;
@@ -25,8 +25,10 @@ function environment(options: { busy?: boolean; lost?: boolean; swapped?: boolea
   });
   const client = { available: true, runtime: "native", call: calls } as unknown as WorkspaceClient;
   const submitted: Array<{ prompt: string; run_id: string; base_version_id: string }> = [];
+  let probes = 0;
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
-    if (url.endsWith("/status")) return Response.json({ connected: true, available: true, provider: "windows", busy: !!options.busy });
+    if (url.endsWith("/status")) return Response.json({ connected: true, available: true,
+      provider: options.switchProvider && ++probes > 1 ? "windows" : options.provider ?? "browser", busy: !!options.busy });
     if (url.endsWith("/runs") && init.method === "POST") {
       const body = JSON.parse(init.body as string);
       submitted.push(body);
@@ -41,6 +43,18 @@ function environment(options: { busy?: boolean; lost?: boolean; swapped?: boolea
 }
 afterEach(() => vi.unstubAllGlobals());
 describe("one-click notes", () => {
+  it.each(["windows", "codex", ""])("refuses an unverified web provider before project creation (%s)", async provider => {
+    const { client, hooks, calls, submitted } = environment({ provider });
+    await expect(generateNote(client, null, input, hooks)).rejects.toThrow(/chatgpt.com\/images/);
+    expect(calls).toHaveBeenCalledTimes(1);
+    expect(submitted).toHaveLength(0);
+  });
+  it("checks the provider again after preparation and before every submit", async () => {
+    const { client, hooks, submitted } = environment({ switchProvider: true });
+    await expect(generateNote(client, null, input, hooks)).rejects.toThrow(/chatgpt.com\/images/);
+    expect(submitted).toHaveLength(0);
+    expect(hooks.pending).not.toHaveBeenCalled();
+  });
   it("preflights before creating a project, sends only the selected material and saves the new revision", async () => {
     const { client, hooks, calls, submitted, version } = environment();
     const output = await generateNote(client, null, input, hooks);

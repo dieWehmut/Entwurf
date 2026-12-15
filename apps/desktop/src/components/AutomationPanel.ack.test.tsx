@@ -28,7 +28,7 @@ async function savedButUnacknowledged() {
       item.phase = "completed";
       return new Response(JSON.stringify(item));
     }
-    return new Response(JSON.stringify(url.endsWith("/status") ? { connected: true, available: true, reason: "ready" } : [item]));
+    return new Response(JSON.stringify(url.endsWith("/status") ? { connected: true, available: true, reason: "ready", provider: "browser" } : [item]));
   }));
   const call = vi.fn(async (name: string) => {
     if (name === "automation_access") return access;

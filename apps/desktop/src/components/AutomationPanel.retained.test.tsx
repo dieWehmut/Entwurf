@@ -18,7 +18,7 @@ function setup(item = base, mime = "image/png", responseSha = sha, body = bytes)
   vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
     requests.push({ url, method: options.method ?? "GET", authorization: (options.headers as any).Authorization });
     if (url.endsWith("/artifact")) return new Response(body, { headers: { "Content-Type": mime, "X-Entwurf-Sha256": responseSha } });
-    return new Response(JSON.stringify(url.endsWith("/status") ? { connected: true, available: true, reason: "ready" } : [item]));
+    return new Response(JSON.stringify(url.endsWith("/status") ? { connected: true, available: true, reason: "ready", provider: "browser" } : [item]));
   }));
   const client = { runtime: "native", available: true, call: vi.fn().mockResolvedValue({ token: "private-fixture", base_url: "http://127.0.0.1:48123" }) } as any;
   const run = vi.fn();

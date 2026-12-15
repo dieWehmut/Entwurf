@@ -19,7 +19,7 @@ for (const scenario of ["note", "success", "corrupt", "stale", "reject", "paused
     const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization,Content-Type", "Access-Control-Expose-Headers": "X-Entwurf-Sha256" };
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     const json = (value: unknown) => route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify(value) });
-    if (url.pathname.endsWith("/status")) return json({ connected: true, available: true, reason: "本地验收服务" });
+    if (url.pathname.endsWith("/status")) return json({ connected: true, available: true, reason: "本地验收服务", provider: "browser" });
     if (url.pathname.endsWith("/runs") && route.request().method() === "POST") {
       starts++; const body = route.request().postDataJSON();
       if(scenario === "reject") return route.fulfill({status:409,headers,contentType:"application/json",body:JSON.stringify({error:"run_active"})});
