@@ -685,6 +685,13 @@ async fn open_automation_setup(
         .map_err(|e| e.to_string())
 }
 #[tauri::command]
+async fn open_phone_pairing(app: tauri::AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url("http://127.0.0.1:48124/pairing", None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn open_chatgpt() -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -753,6 +760,7 @@ pub fn run() {
             generated_image_bytes,
             automation_access,
             open_automation_setup,
+            open_phone_pairing,
             open_chatgpt
         ])
         .run(tauri::generate_context!())

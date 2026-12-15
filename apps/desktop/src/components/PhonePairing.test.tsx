@@ -1,5 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PhonePairing, pairingOrigin, pairingUrl } from "./PhonePairing";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: vi.fn(() => false) }));
 
 function pairingFrame() {
   return screen.getByTitle("Entwurf 手机配对") as HTMLIFrameElement;
@@ -19,12 +22,14 @@ function advance(ms: number) {
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it("embeds the fixed local pairing URL with an accessible title and scrollable frame", () => {
   render(<PhonePairing />);
   const frame = pairingFrame();
   expect(frame).toHaveAttribute("src", pairingUrl);
+  expect(frame).toHaveAttribute("aria-hidden", "true");
+  expect(frame).toHaveAttribute("tabindex", "-1");
   expect(pairingUrl).toBe("http://127.0.0.1:48124/pairing?embed=1");
   expect(frame).not.toHaveAttribute("scrolling", "no");
   expect(screen.getByRole("heading", { name: "Entwurf 手机配对" })).toBeVisible();
@@ -42,7 +47,29 @@ it("shows the Open.cmd hint and a reload button after 3 seconds without a ready 
   expect(alert).toHaveTextContent("Open.cmd");
   expect(alert).toHaveTextContent("Windows");
   expect(screen.getByRole("button", { name: "重新加载配对页面" })).toBeVisible();
-  expect(screen.getByText("服务未响应")).toBeVisible();
+  expect(screen.getByText("页面未加载")).toBeVisible();
+});
+
+it("only opens the fixed loopback page on a click after an embed timeout", () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  render(<PhonePairing />);
+  advance(3000);
+  expect(open).not.toHaveBeenCalled();
+  expect(pairingFrame()).toHaveAttribute("aria-hidden", "true");
+  fireEvent.click(screen.getByRole("button", { name: "在浏览器中打开" }));
+  expect(open).toHaveBeenCalledWith("http://127.0.0.1:48124/pairing", "_blank", "noopener,noreferrer");
+});
+
+it("uses the desktop command without a caller-supplied URL and handles launch failure", async () => {
+  vi.mocked(isTauri).mockReturnValueOnce(true);
+  vi.mocked(invoke).mockRejectedValueOnce(new Error("no browser"));
+  render(<PhonePairing />);
+  advance(3000);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "在浏览器中打开" }));
+  });
+  expect(invoke).toHaveBeenCalledWith("open_phone_pairing");
+  expect(screen.getByRole("alert")).toHaveTextContent("http://127.0.0.1:48124/pairing");
 });
 
 it("accepts the ready signal only from the exact origin, iframe window and message type", () => {
@@ -57,6 +84,8 @@ it("accepts the ready signal only from the exact origin, iframe window and messa
   expect(screen.getByText("正在连接本机配对服务")).toBeVisible();
   post();
   expect(screen.getByText("服务已就绪")).toBeVisible();
+  expect(pairingFrame()).toHaveAttribute("aria-hidden", "false");
+  expect(pairingFrame()).toHaveAttribute("tabindex", "0");
   expect(screen.queryByText("正在连接本机配对服务")).not.toBeInTheDocument();
   advance(5000);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
