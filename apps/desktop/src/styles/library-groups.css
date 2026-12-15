@@ -1,0 +1,58 @@
+.note-library .note-library-group {
+  display: grid;
+  gap: 2px;
+  padding: 6px 0 2px;
+}
+.note-library .note-library-group + .note-library-group {
+  border-top: 1px solid var(--border);
+}
+.note-library .note-library-group-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 2px 8px;
+}
+.note-library .note-library-group-title {
+  flex: 1 1 7rem;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .03em;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.note-library .note-library-group-count {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.note-library .note-library-group-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.note-library .note-library-group-toggle:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+.note-library .note-library-group-toggle:focus-visible {
+  outline: 2px solid var(--border-strong);
+  outline-offset: 2px;
+}
