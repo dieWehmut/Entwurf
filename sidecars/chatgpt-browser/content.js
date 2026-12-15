@@ -9,10 +9,14 @@
     if (sender.id !== chrome.runtime.id || message?.scope !== 'entwurf-chatgpt') return false;
     const operation = async () => {
       switch (message.type) {
-        case 'probe': return page.probe();
+        case 'probe': return page.probe({ imagesOnly: message.imagesOnly === true });
+        case 'canClose': return page.canClose();
         case 'prepare':
           await backgroundWork.acquire(message.run?.run_id);
-          try { return page.prepare(message.run); }
+          try {
+            page.prepare(message.run);
+            return await page.waitForSend(message.run.run_id);
+          }
           catch (error) { backgroundWork.release(message.run?.run_id); throw error; }
         case 'submit': return page.submit(message.run_id);
         case 'observe': return page.observe(message.run_id);

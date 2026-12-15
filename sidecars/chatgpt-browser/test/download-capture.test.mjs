@@ -43,3 +43,24 @@ test('a known download anchor rejects a different image from the same conversati
   assert.deepEqual(read, []);
   assert.equal(event.count(), 0);
 });
+
+test('a shared Images gallery referrer alone cannot claim another tab’s download', async () => {
+  const event = events(), read = [];
+  const referrer = 'https://chatgpt.com/images';
+  const result = await captureDownload({ onCreated: event }, referrer, async () => {
+    event.fire({ id: 1, referrer, url: 'blob:https://chatgpt.com/unrelated' });
+    event.fire({ id: 2, tabId: 4, referrer, url: 'blob:https://chatgpt.com/other' });
+    event.fire({ id: 3, tabId: 5, referrer, url: 'blob:https://chatgpt.com/owned' });
+  }, async url => { read.push(url); return 'owned'; }, { tabId: 5, settleMs: 5, timeoutMs: 100 });
+  assert.equal(result, 'owned');
+  assert.deepEqual(read, ['blob:https://chatgpt.com/owned']);
+});
+
+test('untrusted anchors fail before a download begins', async () => {
+  const event = events();
+  let clicks = 0;
+  await assert.rejects(captureDownload({ onCreated: event }, 'https://chatgpt.com/c/fixture', () => clicks++,
+    async () => 'bytes', { expectedUrl: 'https://example.org/untrusted' }), /image_origin_rejected/);
+  assert.equal(clicks, 0);
+  assert.equal(event.count(), 0);
+});

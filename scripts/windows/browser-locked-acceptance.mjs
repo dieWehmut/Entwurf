@@ -90,9 +90,12 @@ try {
   receipt.checks.loaded_manifest_only_fixture_id_key_changed = true;
   const html = `<!doctype html><html><body><main></main><textarea id="prompt-textarea"></textarea><button data-testid="send-button">Send</button><script>
   const editor=document.querySelector('textarea');
+  if(location.pathname==='/images') editor.placeholder='Describe a new image';
   if(location.pathname==='/existing') editor.value='Existing public fixture draft, preserve exactly.';
   document.querySelector('button').onclick=async()=>{
+    if(location.pathname!=='/images') throw new Error('unexpected_submission_route');
     const prompt=editor.value;
+    editor.value='';
     await fetch('/fixture/submit',{method:'POST',body:prompt});
     history.pushState(null,'','/c/locked-fixture');
     const user=document.createElement('div');user.dataset.messageAuthorRole='user';user.textContent=prompt;document.querySelector('main').append(user);
@@ -112,7 +115,7 @@ try {
       setTimeout(() => { if (!response.destroyed) response.end('ready'); }, generationWaitMs).unref();
     } else if (request.url === '/fixture/original.png') {
       downloads++; response.writeHead(200, { 'Content-Type': 'image/png' }); response.end(fixtureImage);
-    } else if (request.url === '/' || request.url === '/existing' || request.url === '/inspector' || request.url === '/c/locked-fixture') {
+    } else if (request.url === '/images' || request.url === '/existing' || request.url === '/inspector' || request.url === '/c/locked-fixture') {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); response.end(html);
     } else { response.writeHead(404); response.end(); }
   });
@@ -212,7 +215,7 @@ try {
       if (message.sessionId !== sessionId || message.method !== 'Fetch.requestPaused') return;
       const { requestId, request } = message.params;
       const url = new URL(request.url);
-      const operation = (url.origin === 'https://chatgpt.com' && ['/','/existing','/inspector','/c/locked-fixture','/fixture/submit','/fixture/generate','/fixture/original.png','/favicon.ico'].includes(url.pathname)) || (backend && url.origin === receipt.backend.origin) || ['chrome-extension:', 'chrome:', 'data:', 'blob:'].includes(url.protocol)
+      const operation = (url.origin === 'https://chatgpt.com' && ['/images','/existing','/inspector','/c/locked-fixture','/fixture/submit','/fixture/generate','/fixture/original.png','/favicon.ico'].includes(url.pathname)) || (backend && url.origin === receipt.backend.origin) || ['chrome-extension:', 'chrome:', 'data:', 'blob:'].includes(url.protocol)
         ? send('Fetch.continueRequest', { requestId }, sessionId)
         : (receipt.blocked_requests.push({ origin: url.origin, path: url.pathname }), send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, sessionId));
       operation.catch(error => { if (!/Session.*not found|Target closed|CDP disconnected|Invalid InterceptionId/i.test(error.message)) fixtureErrors.push(`Fixture request interception: ${error.message}`); });

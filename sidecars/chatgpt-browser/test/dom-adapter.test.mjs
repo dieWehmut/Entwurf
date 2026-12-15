@@ -4,9 +4,10 @@ import { JSDOM } from 'jsdom';
 import { ChatGptPage } from '../dom-adapter.mjs';
 
 const prompt = 'Generate a blue circle.';
-function fixture() {
-  const dom = new JSDOM(`<main><div data-message-author-role="assistant"><img id="old-image"></div>
-    <textarea id="prompt-textarea"></textarea><button data-testid="send-button">Send</button></main>`, { url: 'https://chatgpt.com/' });
+function fixture(url = 'https://chatgpt.com/images') {
+  const dom = new JSDOM(`<main><section data-testid="image-gallery"><img id="old-image"></section>
+    <form><textarea id="prompt-textarea" placeholder="Describe a new image"></textarea>
+    <button type="button" data-testid="send-button">Send</button></form></main>`, { url });
   const win = dom.window;
   let now = 0;
   const adapter = new ChatGptPage(win, { now: () => now });
@@ -158,4 +159,110 @@ test('hidden auth controls and unrelated labels do not establish an anonymous st
   assert.equal(adapter.probe().reason, 'composer_detected');
   adapter.prepare({ run_id: 'r', prompt });
   assert.deepEqual(adapter.submit('r'), { submitted: true });
+});
+
+test('even a matching image prompt field cannot authorize any other entry URL', () => {
+  for (const url of ['https://chatgpt.com/', 'https://chatgpt.com/c/chat', 'https://chatgpt.com/codex',
+    'https://chatgpt.com/images?query=1', 'https://chatgpt.com/images#new', 'https://other.test/images']) {
+    const { win, adapter } = fixture(url);
+    assert.equal(adapter.probe({ imagesOnly: true }).available, false);
+    assert.throws(() => adapter.prepare({ run_id: 'r', prompt }), /images_page_required|wrong_origin/);
+    assert.equal(win.document.querySelector('textarea').value, '');
+  }
+});
+
+test('a general composer, passive navigation or hidden image toggle never establishes Images intent', () => {
+  const { win, adapter } = fixture();
+  const form = win.document.querySelector('form');
+  form.querySelector('textarea').placeholder = 'Ask anything';
+  form.insertAdjacentHTML('beforeend', '<button>Create image</button><button hidden aria-pressed="true">创建图片</button>');
+  assert.equal(adapter.probe({ imagesOnly: true }).reason, 'image_intent_unverified');
+  assert.throws(() => adapter.prepare({ run_id: 'r', prompt }), /image_intent_unverified/);
+  assert.equal(form.querySelector('textarea').value, '');
+  const mode = form.querySelector('[aria-pressed]');
+  mode.hidden = false;
+  adapter.prepare({ run_id: 'r', prompt });
+  mode.setAttribute('aria-pressed', 'false');
+  assert.throws(() => adapter.submit('r'), /image_intent_unverified/);
+});
+
+test('English and Chinese image prompts support a delayed Send button', async () => {
+  for (const hint of ['Describe an image...', 'Describe a new image', '描述新图片…', '描述你想生成的图片', '描述新圖像']) {
+    const { win, adapter } = fixture();
+    const input = win.document.querySelector('textarea');
+    input.placeholder = hint;
+    const send = win.document.querySelector('button');
+    send.removeAttribute('data-testid');
+    send.setAttribute('aria-label', '发送提示词');
+    send.disabled = true;
+    input.oninput = () => win.setTimeout(() => { send.disabled = false; }, 0);
+    assert.equal(adapter.probe({ imagesOnly: true }).reason, 'images_composer_detected');
+    adapter.prepare({ run_id: 'r', prompt });
+    assert.deepEqual(await adapter.waitForSend('r'), { prepared: true, entry_url: 'https://chatgpt.com/images' });
+    assert.equal(adapter.submit('r').submitted, true);
+  }
+});
+
+test('a filled rich text editor can lose its placeholder but cannot switch to another prompt type', () => {
+  for (const changed of [true, false]) {
+    const { win, adapter } = fixture();
+    win.document.querySelector('textarea').outerHTML = '<div id="prompt-textarea" contenteditable="true"><p data-placeholder="描述新图像"><br></p></div>';
+    const editor = win.document.querySelector('#prompt-textarea');
+    win.document.execCommand = (cmd, _, text) => {
+      assert.equal(cmd, 'insertText');
+      editor.firstChild.removeAttribute('data-placeholder');
+      editor.firstChild.textContent = text;
+      return true;
+    };
+    adapter.prepare({ run_id: 'r', prompt });
+    if (changed) {
+      editor.dataset.placeholder = 'Ask anything';
+      assert.throws(() => adapter.submit('r'), /image_intent_unverified/);
+    } else assert.equal(adapter.submit('r').submitted, true);
+  }
+});
+
+test('no existing transcript or edited draft may be overwritten or silently closed', () => {
+  const { win, adapter } = fixture();
+  win.document.querySelector('main').insertAdjacentHTML('beforeend', '<article data-turn="assistant"></article>');
+  assert.throws(() => adapter.prepare({ run_id: 'r', prompt }), /conversation_changed/);
+  assert.equal(adapter.canClose(), false);
+  win.document.querySelector('article').remove();
+  assert.equal(adapter.canClose(), true);
+  adapter.prepare({ run_id: 'r', prompt });
+  win.document.querySelector('textarea').value = 'edited';
+  assert.equal(adapter.cancel('r').canClose, false);
+});
+
+test('a localized sibling download belongs only to its assistant turn and can fire once', () => {
+  const { win, adapter, response, advance } = fixture();
+  adapter.prepare({ run_id: 'r', prompt }); adapter.submit('r');
+  const message = response();
+  const article = win.document.createElement('article');
+  article.dataset.turn = 'assistant';
+  message.replaceWith(article);
+  const download = message.querySelector('button');
+  article.append(message, download);
+  download.setAttribute('aria-label', '下载图像');
+  let clicks = 0;
+  download.onclick = () => clicks++;
+  assert.equal(adapter.observe('r').phase, 'generating');
+  advance(1600);
+  assert.equal(adapter.download('r').downloading, true);
+  assert.throws(() => adapter.download('r'), /already_downloading/);
+  assert.equal(clicks, 1);
+});
+
+test('an untrusted download action or ambiguous image never triggers a click', () => {
+  const { win, adapter, response } = fixture();
+  adapter.prepare({ run_id: 'r', prompt }); adapter.submit('r');
+  const message = response();
+  message.querySelector('button').outerHTML = '<a href="https://example.org/untrusted" download>Download image</a>';
+  assert.throws(() => adapter.observe('r'), /image_origin_rejected/);
+  const second = win.document.createElement('img');
+  for (const [key, value] of Object.entries({ complete: true, naturalWidth: 512, naturalHeight: 512 })) {
+    Object.defineProperty(second, key, { value });
+  }
+  message.append(second);
+  assert.throws(() => adapter.observe('r'), /images_ambiguous/);
 });
