@@ -54,6 +54,15 @@ for (const scenario of ["note", "success", "corrupt", "stale", "reject", "paused
     const editor = page.getByLabel("笔记内容", { exact: true });
     await expect(editor).toBeVisible();
     await expect(page.getByLabel("项目名称", { exact: true })).not.toBeVisible();
+    await button("月相变化").click();
+    await expect(editor).toHaveValue(/上弦月/);
+    await expect(editor).toBeFocused();
+    await button("打开资料库").click();
+    await expect(page.getByText("资料库还是空的")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue(/上弦月/);
+    expect(starts).toBe(0);
     await button("添加资料").click();
     const picking = page.waitForEvent("filechooser");
     await button("添加本地文件").click();
@@ -64,12 +73,20 @@ for (const scenario of ["note", "success", "corrupt", "stale", "reject", "paused
     await page.getByRole("radio", { name: "手写笔记" }).click();
     await styles.click();
     const extra = page.getByLabel("补充风格要求");
+    await extra.fill("需要清除的要求");
+    await extra.press("Enter");
+    await button("清除自定义风格").click();
+    await styles.click();
+    await expect(extra).toHaveValue("");
     await extra.fill("淡金色月亮");
     await extra.press("Enter");
+    await expect(page.getByText("淡金色月亮", { exact: true })).toBeVisible();
+    await expect(page.getByText(/已选 1 份资料/)).toBeVisible();
     await button("生成图片").click();
     await expect(page.locator(".note-result img").first()).toBeVisible({ timeout: 15_000 });
     for (const text of ["月球反射太阳光", "画一页月相笔记", "手写笔记", "淡金色月亮"])
       expect(job?.prompt).toContain(text);
+    expect(job?.prompt).not.toContain("需要清除的要求");
     expect(storedBeforeAck).toBe(true);
     expect([starts, acks, artifactRequests]).toEqual([1, 1, 1]);
     await button("放大图片").click();

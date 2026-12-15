@@ -113,5 +113,13 @@ export function Titlebar(props: Props) {
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
     }
-  }}><div className="result-head"><h2 id="shell-help-title">使用 Entwurf</h2><button autoFocus className="icon-button" aria-label="关闭使用说明" onClick={closeHelp}><Icons.x size={18} /></button></div><ol><li>在项目页新建或打开项目，再创建任务。</li><li>在资料页导入来源，设置画布与风格。</li><li>在结果页审阅知识与来源，保存修改后编译和导出。</li><li>在任务页连接 ChatGPT，明确启动一次图片生成。</li></ol><p>任务侧栏显示当前项目的真实任务。Ctrl K 可快速跳转页面。</p></section></div>}</>;
+  }}><div className="result-head"><h2 id="shell-help-title">使用 Entwurf</h2><button autoFocus className="icon-button" aria-label="关闭使用说明" onClick={closeHelp}><Icons.x size={18} /></button></div>
+    <ol>
+      <li>在首页输入主题，点「＋」添加本地文件，或从「资料库」挑选已有内容。</li>
+      <li>选择笔记风格，按需补充配色和排版。示例只填入文字，随时可以修改。</li>
+      <li>点击「生成图片」或按 Ctrl + Enter，把本次内容交给 ChatGPT 图像生成。</li>
+      <li>点击生成的图片可放大查看。用 + 和 − 缩放，按 0 适应画面，按 Esc 关闭。</li>
+    </ol>
+    <p>如需编辑知识节点或导出文档，可在侧栏切换任务，打开「结果」。按 Ctrl + K 可快速跳转页面。</p>
+  </section></div>}</>;
 }

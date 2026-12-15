@@ -9,35 +9,42 @@
 .page-project .task-manager .workspace-toolbar { align-items: end; }
 .note-home {
   --note-hover: color-mix(in srgb, var(--text) 6%, transparent);
-  --note-shadow: 0 4px 26px rgba(0, 0, 0, .075), 0 1px 3px rgba(0, 0, 0, .03);
-  --note-rose: #ef70a8;
+  --note-shadow: 0 10px 34px rgba(42, 30, 70, .065), 0 2px 5px rgba(0, 0, 0, .03);
+  --note-rose: #bd427e;
+  --note-paper: #fffaf4;
+  --note-purple: #b6a9fa;
   position: relative;
   width: min(756px, 100%);
   margin: auto;
-  padding: clamp(40px, 8vh, 86px) 0 clamp(78px, 19vh, 220px);
+  padding: clamp(28px, 7vh, 70px) 0 clamp(56px, 15vh, 180px);
   font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;
   color: var(--text);
 }
-.note-home > h1 {
+:root[data-theme="light"] .note-home { --note-purple: #7055bd; }
+.note-intro { text-align: center; }
+.note-intro svg { display: block; margin: 0 auto 13px; color: #3b314b; }
+:root[data-theme="dark"] .note-intro svg { color: #332d41; filter: drop-shadow(0 0 14px #ac96f522); }
+:root[data-theme="dark"] .note-intro svg > path { stroke: #f5d6a3; }
+.note-intro h1 {
   text-align: center;
   margin: 0 0 30px;
-  font-size: clamp(24px, 2vw, 30px);
-  font-weight: 500;
+  font-size: clamp(24px, 2.2vw, 32px);
+  font-weight: 560;
   letter-spacing: -.025em;
   line-height: 1.34;
 }
 .note-composer {
   background: var(--surface-solid);
   border: 1px solid var(--border);
-  border-radius: 26px;
-  padding: 13px 11px 10px;
+  border-radius: 24px;
+  padding: 15px 13px 12px;
   box-shadow: var(--note-shadow);
   transition: box-shadow .2s, border-color .2s;
 }
-.note-composer:focus-within { border-color: var(--border-strong); box-shadow: 0 5px 30px rgba(0,0,0,.095); }
+.note-composer:focus-within { border-color: color-mix(in srgb, var(--note-purple) 48%, var(--border)); box-shadow: 0 8px 34px #7055bd16; }
 .note-composer > textarea {
   display: block;
-  width: 100%; min-height: 46px; max-height: min(33vh, 264px);
+  width: 100%; min-height: 66px; max-height: min(33vh, 264px);
   overflow-y: auto;
   border: 0; box-shadow: none; outline: none;
   margin: 0; padding: 4px 8px 12px;
@@ -51,7 +58,7 @@
 .note-actions { gap: 5px; min-height: 36px; }
 .note-more { position: relative; flex: none; }
 .note-spacer { flex: 1; }
-.note-more button, .note-file button, .note-send, .note-recovery button, .note-error button, .note-result-head button {
+.note-more button, .note-file button, .note-send, .note-recovery button, .note-error button, .note-result-head button, .note-library-shortcut, .note-starters button, .note-custom-preview button {
   font: inherit;
   font-size: 14px;
   display: inline-flex; justify-content: center; align-items: center; gap: 7px;
@@ -59,11 +66,26 @@
   color: inherit; transition: background .14s, color .14s, transform .14s;
 }
 .note-more button:hover, .note-more button[aria-expanded="true"], .note-file button:last-child:hover, .note-result-head button:hover { background: var(--note-hover); }
-.note-more .note-plus, .note-send { display: grid; place-items: center; width: 36px; height: 36px; flex: none; }
-.note-send { background: var(--note-rose); color: white; }
-.note-send:disabled { opacity: 1; background: var(--border-strong); color: var(--surface-solid); }
-.note-send:not(:disabled):hover { background: #dc518e; }
+.note-more .note-plus, .note-send { min-width: 36px; height: 36px; flex: none; }
+.note-more .note-plus { border: 1px solid var(--border); }
+.note-library-shortcut { height: 36px; padding: 0 10px; gap: 6px; }
+.note-library-shortcut:hover:not(:disabled), .note-custom-preview button:hover { background: var(--note-hover); }
+.note-library-shortcut small { color: var(--note-purple); font-variant-numeric: tabular-nums; }
+.note-send { background: var(--note-rose); color: white; gap: 5px; }
+.note-send:has(span) { padding: 0 12px 0 16px; }
+.note-send:disabled { opacity: 1; background: var(--note-hover); color: var(--muted); }
+.note-send:not(:disabled):hover { background: #a5336e; }
 .note-send:not(:disabled):active { transform: scale(.92); }
+.note-starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; min-height: 36px; margin-top: 20px; align-items: center; }
+.note-starters p { text-align: center; color: var(--muted); font-size: 12px; }
+.note-starters button { min-height: 36px; padding: 0 14px; color: var(--text-soft); font-size: 13px; border: 1px solid var(--border); }
+.note-starters button:hover:not(:disabled) { background: var(--surface-solid); border-color: var(--border-strong); transform: translateY(-1px); }
+.note-starters svg { color: var(--note-purple); }
+.note-starters button:nth-child(2) svg { color: var(--ok); }
+.note-starters button:nth-child(3) svg { color: var(--info); }
+.note-custom-preview { display: flex; gap: 6px; align-items: center; width: fit-content; max-width: calc(100% - 8px); padding: 3px 5px 3px 12px; margin: 0 4px 10px; border-radius: 12px; color: var(--note-purple); background: color-mix(in srgb, var(--note-purple) 9%, transparent); font-size: 13px; }
+.note-custom-preview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-custom-preview button { width: 23px; height: 23px; flex: none; }
 .note-add-list {
   position: absolute;
   left: -6px; bottom: calc(100% + 9px);
@@ -92,10 +114,27 @@
 @keyframes note-enter { from { opacity: 0; transform: translateY(4px) scale(.985); } }
 @keyframes note-spin { to { transform: rotate(360deg); } }
 @media (max-width: 760px) {
-  .note-home { padding: 56px 0 94px; }
-  .note-home > h1 { margin-bottom: 24px; }
+  .note-home { padding: 32px 0 70px; }
+  .note-intro h1 { margin-bottom: 24px; }
   .note-composer { border-radius: 23px; padding: 10px 8px 8px; }
   .note-actions { gap: 2px; }
+}
+@media (max-width: 560px) {
+  .note-send:has(span) { padding: 0; }
+  .note-send span, .note-starters p span { display: none; }
+  .note-starters { gap: 6px; }
+  .note-starters button { padding: 0 9px; font-size: 12px; gap: 5px; }
+  .note-library-shortcut { padding: 0 6px; }
+}
+@media (max-width: 378px) {
+  .note-library-shortcut span, .note-library-shortcut small { display: none; }
+  .note-library-shortcut { width: 34px; }
+  .note-starters button { padding: 0 7px; }
+  .note-starters svg { display: none; }
+}
+@media (max-height: 510px) {
+  .note-intro svg { display: none; }
+  .note-home { padding: 22px 0 30px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .note-home *, .note-home *::before { transition: none !important; animation: none !important; }
