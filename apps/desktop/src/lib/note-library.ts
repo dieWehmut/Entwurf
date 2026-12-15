@@ -8,6 +8,12 @@ export interface LibraryItem {
   text: string;
 }
 
+export const noteTextLimit = 128 * 1024;
+
+export function selectedText(items: readonly LibraryItem[]): string {
+  return items.map(item => item.text.trim()).join("\n\n");
+}
+
 export function noteLibrary(snapshot: WorkspaceSnapshot | null): LibraryItem[] {
   if (!snapshot) return [];
   const items = new Map<string, LibraryItem>();

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { BookOpen, Check, ChevronDown, Search, X } from "lucide-react";
-import type { LibraryItem } from "../lib/note-library";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, Check, ChevronDown, Paperclip, Search, X } from "lucide-react";
+import { noteTextLimit, selectedText, type LibraryItem } from "../lib/note-library";
 import "../styles/library-picker.css";
 
 interface Props {
@@ -8,25 +8,35 @@ interface Props {
   selected: string[];
   onApply: (ids: string[]) => void;
   onClose: () => void;
+  onAttach: () => void;
 }
-export function LibraryPicker({ items, selected, onApply, onClose }: Props) {
+export function LibraryPicker({ items, selected, onApply, onClose, onAttach }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const [chosen, setChosen] = useState(() => new Set(selected.filter(id => items.some(item => item.id === id))));
   const [query, setQuery] = useState("");
   const [detail, setDetail] = useState("");
+  const [selectedOnly, setSelectedOnly] = useState(false);
+  const size = useMemo(() => {
+    const text = selectedText(items.filter(item => chosen.has(item.id)));
+    return new TextEncoder().encode(text).length;
+  }, [items, chosen]);
+  const tooLarge = size > noteTextLimit;
   const term = query.trim().toLocaleLowerCase();
-  const shown = term ? items.filter(item => [item.name, item.taskTitle, item.text].some(field => field.toLocaleLowerCase().includes(term))) : items;
+  const shown = items.filter(item => (!selectedOnly || chosen.has(item.id)) &&
+    (!term || [item.name, item.taskTitle, item.text].some(field => field.toLocaleLowerCase().includes(term))));
   const all = shown.length > 0 && shown.every(item => chosen.has(item.id));
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
-    element.querySelector("input")?.focus();
+    search.current?.focus();
     return () => element.close();
   }, []);
   function toggle(list: LibraryItem[], add: boolean) {
     const next = new Set(chosen);
     for (const item of list) { if (add) next.add(item.id); else next.delete(item.id); }
     setChosen(next);
+    if (next.size === 0) setSelectedOnly(false);
   }
   return <dialog ref={dialog} className="note-library" aria-labelledby="note-library-heading"
     onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => {
@@ -37,18 +47,23 @@ export function LibraryPicker({ items, selected, onApply, onClose }: Props) {
         <button type="button" aria-label="关闭资料库" onClick={onClose}><X size={19}/></button>
       </header>
       {items.length > 0 && <>
-        <div className="note-library-search"><Search size={17}/><input value={query} onChange={event => setQuery(event.target.value)}
-          aria-label="搜索资料" placeholder="搜索资料、任务或正文"/></div>
-        <div className="note-library-count"><span>当前项目 · {shown.length} 份资料</span>
-          <button type="button" disabled={!shown.length} onClick={() => toggle(shown, !all)}>{all ? "取消全选" : term ? "全选搜索结果" : "选择整个资料库"}</button>
+        <div className="note-library-search"><Search size={17}/><input ref={search} value={query} onChange={event => setQuery(event.target.value)}
+          aria-label="搜索资料" placeholder="搜索资料、任务或正文"/>
+          {query && <button type="button" aria-label="清空搜索" onClick={() => { setQuery(""); search.current?.focus(); }}><X size={15}/></button>}
+        </div>
+        <div className="note-library-count">
+          <span role="status">{term ? "找到" : "当前项目"} {shown.length} 份</span>
+          <button type="button" disabled={!chosen.size} aria-pressed={selectedOnly}
+            onClick={() => setSelectedOnly(!selectedOnly)}>只看已选</button>
+          <button type="button" disabled={!shown.length} onClick={() => toggle(shown, !all)}>{all ? term ? "取消全选搜索结果" : "取消全选" : term ? "全选搜索结果" : "选择整个资料库"}</button>
         </div>
       </>}
       <div className="note-library-scroll">
-        {shown.map(item => <div className="note-library-entry" key={item.id}>
+        {shown.map(item => <div className="note-library-entry" data-chosen={chosen.has(item.id)} key={item.id}>
           <div className="note-library-row">
             <button type="button" role="checkbox" aria-checked={chosen.has(item.id)} aria-label={item.name} onClick={() => toggle([item], !chosen.has(item.id))}>
               <span className="note-library-tick">{chosen.has(item.id) && <Check size={14}/>}</span>
-              <span className="note-library-title"><strong>{item.name}</strong><small>{item.taskTitle}</small></span>
+              <span className="note-library-title"><strong>{item.name}</strong><small>{item.kind.toUpperCase()} · {item.taskTitle}</small></span>
             </button>
             <button type="button" aria-label={"预览 " + item.name} aria-expanded={detail === item.id}
               onClick={() => setDetail(detail === item.id ? "" : item.id)}><ChevronDown size={17}/></button>
@@ -57,12 +72,14 @@ export function LibraryPicker({ items, selected, onApply, onClose }: Props) {
         </div>)}
         {!shown.length && <div className="note-library-empty"><BookOpen size={28}/>
           <strong>{items.length ? "没有匹配的资料" : "资料库还是空的"}</strong>
-          <span>{items.length ? "试试其他关键词" : "用「＋」添加本地文件，生成笔记后就可以在这里复用。"}</span>
+          <span>{items.length ? "试试其他关键词" : "用本地文件生成笔记后，就可以在这里复用资料。"}</span>
+          {!items.length && <button type="button" onClick={onAttach}><Paperclip size={15}/>添加本地文件</button>}
         </div>}
       </div>
-      <footer><span>已选 {chosen.size} 份</span>
+      {tooLarge && <p className="note-library-limit" role="alert">已选正文超过 128 KiB，请减少本次选择。</p>}
+      <footer><span aria-live="polite">已选 {chosen.size} 份{chosen.size > 0 && <small>{(size / 1024).toFixed(1)} / 128 KiB</small>}</span>
         <button type="button" onClick={onClose}>取消</button>
-        <button type="button" disabled={chosen.size === 0 && selected.length === 0} onClick={() => onApply([...chosen])}>{chosen.size ? "添加资料" : "清空选择"}</button>
+        <button type="button" disabled={tooLarge || (chosen.size === 0 && selected.length === 0)} onClick={() => onApply([...chosen])}>{chosen.size ? "添加资料" : "清空选择"}</button>
       </footer>
     </div>
   </dialog>;

@@ -1,5 +1,5 @@
 import { automationReason, createAutomationService, getAutomationAccess, importAutomationImage, type AutomationRun, type AutomationService } from "./automation";
-import type { LibraryItem } from "./note-library";
+import { noteTextLimit, selectedText, type LibraryItem } from "./note-library";
 import { noteMaterial } from "./note-material";
 import { notePrompt } from "./note-styles";
 import type { WorkspaceClient, WorkspaceSnapshot } from "./workspace";
@@ -114,10 +114,10 @@ export async function generateNote(client: WorkspaceClient, current: WorkspaceSn
   const hasFiles = !!(nativePaths.length || files.length);
   const instruction = request.instruction.trim();
   if (!hasFiles && !sources.length && !instruction) throw new Error("请输入主题或添加资料。");
-  const selected = sources.map(source => source.text.trim()).join("\n\n");
+  const selected = selectedText(sources);
   if (sources.some(source => !source.text.trim())) throw new Error("选中的资料没有可读内容。");
   const text = selected || (!hasFiles ? instruction : "");
-  if (new TextEncoder().encode(text).length > 128 * 1024) throw new Error("资料超过 128 KiB，请减少本次选择。");
+  if (new TextEncoder().encode(text).length > noteTextLimit) throw new Error("资料超过 128 KiB，请减少本次选择。");
   hooks.progress({ message: client.runtime === "native" ? "正在连接 ChatGPT 图像" : "正在连接生图服务", connecting: true });
   const service = await serviceFor(client);
   const status = await service.status();

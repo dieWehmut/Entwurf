@@ -220,7 +220,7 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
     {active && !progress && <div className="note-recovery"><ImagePlus size={16}/>上次生成尚未确认
       <button type="button" disabled={locked} onClick={submit}>继续查看</button>
       <button type="button" disabled={locked} onClick={() => { pending(null); setIssue(""); }}>稍后在任务中查看</button></div>}
-    {picker && <LibraryPicker items={library} selected={selected} onClose={closeLibrary}
+    {picker && <LibraryPicker items={library} selected={selected} onClose={closeLibrary} onAttach={() => { setPicker(false); attach(); }}
       onApply={ids => { setSelected(ids); closeLibrary(); setIssue(""); }} />}
   </section>;
 }
