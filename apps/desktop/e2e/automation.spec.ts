@@ -279,7 +279,7 @@ for (const scenario of ["note", "handout", "review", "mind-map", "success", "cor
     await page.getByRole("img", {name:/原始生成图片/}).scrollIntoViewIfNeeded();
     await page.screenshot({ path: "/tmp/entwurf-retained-original-desktop.png" });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", {name:"关闭任务侧栏"}).click();
+    await expect(page.getByRole("complementary", { name: "任务侧栏" })).toHaveCount(0);
     await page.getByRole("img", {name:/原始生成图片/}).scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.screenshot({ path: "/tmp/entwurf-retained-original-mobile.png" });
