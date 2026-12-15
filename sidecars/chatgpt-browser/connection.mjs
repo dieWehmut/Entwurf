@@ -12,11 +12,19 @@ export class CompanionConnection {
     this.authenticated = false;
     this.socket = new Socket(settings.websocket_url);
     const deadline = setTimeout(() => this.socket.close(), 10000);
-    this.socket.onopen = () => this.socket.send(JSON.stringify({ type: 'authenticate', token: settings.extension_token }));
+    this.socket.onopen = () => this.socket.send(JSON.stringify({ type: 'authenticate', token: settings.extension_token, style_reference_v1: true }));
     this.socket.onmessage = async event => {
       try {
-        if (typeof event.data !== 'string' || event.data.length > 1024 * 1024) throw new Error('invalid_companion_message');
+        // A full-size style image is just over 5 MiB in base64. Relax only
+        // authenticated image starts. All other commands retain the old cap.
+        const limit = 1024 * 1024;
+        if (typeof event.data !== 'string' || event.data.length > (this.authenticated ? 6 : 1) * limit) {
+          throw new Error('invalid_companion_message');
+        }
         const message = JSON.parse(event.data);
+        if (event.data.length > limit && (message.type !== 'start' || !message.run?.style_reference)) {
+          throw new Error('invalid_companion_message');
+        }
         if (!this.authenticated) {
           if (message.type === 'authenticated') {
             clearTimeout(deadline); this.authenticated = true; await onAuthenticated();

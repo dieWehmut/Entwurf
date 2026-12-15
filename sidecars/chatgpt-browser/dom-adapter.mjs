@@ -1,4 +1,5 @@
 import { IMAGES_URL, isImagesUrl, isResultUrl } from './images.mjs';
+import { cleanComposer, checkComposer } from './reference.mjs';
 import { allowedImageUrl } from './artifacts.mjs';
 
 const editorSelector = 'textarea#prompt-textarea, textarea[data-id="root"], #prompt-textarea[contenteditable="true"], [contenteditable="true"][role="textbox"]';
@@ -94,10 +95,10 @@ export class ChatGptPage {
     if (this.run) throw new Error('run_active');
     const evidence = this.imageEditor();
     const { editor } = evidence;
-    if (this.text(editor)) throw new Error('composer_not_empty');
+    if (this.text(editor) || !cleanComposer(this, evidence.scope)) throw new Error('composer_not_empty');
     editor.focus();
     this.imageEditor(evidence);
-    if (this.text(editor)) throw new Error('composer_not_empty');
+    if (this.text(editor) || !cleanComposer(this, evidence.scope)) throw new Error('composer_not_empty');
     if (editor.tagName === 'TEXTAREA') {
       Object.getOwnPropertyDescriptor(this.window.HTMLTextAreaElement.prototype, 'value').set.call(editor, prompt);
       editor.dispatchEvent(new this.window.Event('input', { bubbles: true }));
@@ -124,6 +125,7 @@ export class ChatGptPage {
     if (this.window.location.href !== run.entry) throw new Error('conversation_changed');
     this.imageEditor(run);
     if (this.text(run.editor) !== run.prompt) throw new Error('composer_changed');
+    checkComposer(this, run);
     const send = this.one(sendSelector, run.scope);
     if (disabled(send)) throw new Error('submit_unavailable');
     return send;
@@ -145,6 +147,8 @@ export class ChatGptPage {
     const send = this.sendFor(run_id);
     const run = this.requireRun(run_id);
     run.submitted = true; run.started = this.now();
+    run.attachment?.release();
+    delete run.attachment;
     send.click();
     return { submitted: true };
   }
@@ -218,13 +222,15 @@ export class ChatGptPage {
   canClose() {
     if (this.run || !isImagesUrl(this.window.location.href)) return false;
     return !this.document.querySelector('[data-message-author-role],[data-turn]') &&
-      ![...this.document.querySelectorAll(editorSelector)].some(editor => this.text(editor));
+      ![...this.document.querySelectorAll(editorSelector)].some(editor => this.text(editor) || !cleanComposer(this, scopeFor(editor)));
   }
   cancel(run_id) {
     const run = this.requireRun(run_id);
     const current = [...this.document.querySelectorAll(editorSelector)];
-    const canClose = this.window.location.href === (run.resultUrl ?? run.entry) &&
+    // An interrupted upload may have left a draft. Keep it for review.
+    const canClose = !run.attachment && this.window.location.href === (run.resultUrl ?? run.entry) &&
       current.every(editor => !this.text(editor) || (!run.submitted && editor === run.editor && this.text(editor) === run.prompt));
+    run.attachment?.release();
     this.run = null;
     return { cancelled: true, canClose, external_generation_stopped: false };
   }

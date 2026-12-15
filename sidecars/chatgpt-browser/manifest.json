@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Entwurf ChatGPT Companion",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Create Entwurf illustrations in a separate ChatGPT Images tab at chatgpt.com/images.",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "tabs", "downloads", "unlimitedStorage", "alarms"],
@@ -10,5 +10,5 @@
   "action": { "default_title": "Entwurf ChatGPT Companion", "default_popup": "options.html" },
   "options_page": "options.html",
   "content_scripts": [{ "matches": ["https://chatgpt.com/*"], "js": ["content.js"], "run_at": "document_idle" }],
-  "web_accessible_resources": [{ "resources": ["dom-adapter.mjs", "background-work.mjs", "artifacts.mjs", "executor.mjs", "images.mjs"], "matches": ["https://chatgpt.com/*"] }]
+  "web_accessible_resources": [{ "resources": ["dom-adapter.mjs", "reference.mjs", "background-work.mjs", "artifacts.mjs", "executor.mjs", "images.mjs"], "matches": ["https://chatgpt.com/*"] }]
 }

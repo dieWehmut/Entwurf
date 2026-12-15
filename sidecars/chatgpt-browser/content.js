@@ -3,6 +3,7 @@
   const { ChatGptPage } = await import(chrome.runtime.getURL('dom-adapter.mjs'));
   const { captureOriginal } = await import(chrome.runtime.getURL('artifacts.mjs'));
   const { BackgroundWork } = await import(chrome.runtime.getURL('background-work.mjs'));
+  const { attachReference } = await import(chrome.runtime.getURL('reference.mjs'));
   const page = new ChatGptPage(window);
   const backgroundWork = new BackgroundWork(window.navigator.locks);
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
@@ -15,9 +16,15 @@
           await backgroundWork.acquire(message.run?.run_id);
           try {
             page.prepare(message.run);
-            return await page.waitForSend(message.run.run_id);
+            const reference = message.run.style_reference ? await attachReference(page, message.run) : null;
+            const prepared = await page.waitForSend(message.run.run_id);
+            return reference ? { ...prepared, reference_sha256: reference } : prepared;
           }
-          catch (error) { backgroundWork.release(message.run?.run_id); throw error; }
+          catch (error) {
+            page.run?.attachment?.release();
+            backgroundWork.release(message.run?.run_id);
+            throw error;
+          }
         case 'submit': return page.submit(message.run_id);
         case 'observe': return page.observe(message.run_id);
         case 'download': return page.download(message.run_id);

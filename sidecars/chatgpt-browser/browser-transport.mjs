@@ -9,12 +9,13 @@ export class BrowserTransport {
   }
   async call(tabId, type, args = {}) {
     const timeoutMs = type === 'probe' ? this.probeTimeoutMs : type === 'capture' ? this.captureTimeoutMs : this.rpcTimeoutMs;
+    const deadline = type === 'prepare' && args.run?.style_reference ? Math.max(50_000, timeoutMs) : timeoutMs;
     let timer;
     let reply;
     try {
       reply = await Promise.race([
         this.browser.tabs.sendMessage(tabId, { scope: 'entwurf-chatgpt', type, ...args }),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('content_timeout')), timeoutMs); })
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('content_timeout')), deadline); })
       ]);
     } finally { clearTimeout(timer); }
     if (!reply?.ok) throw new Error(reply?.error || 'content_unavailable');
@@ -80,8 +81,10 @@ export class BrowserTransport {
           untouched = false;
           const result = await this.call(tab.id, 'prepare', { run });
           if (result?.prepared !== true || result.entry_url !== IMAGES_URL) throw new Error('image_intent_unverified');
+          if (run.reference_sha256 !== result.reference_sha256) throw new Error('reference_upload_unverified');
           this.prepared.set(run.run_id, { tabId: tab.id, windowId });
-          return { target: tab.id, entry_url: IMAGES_URL };
+          return { target: tab.id, entry_url: IMAGES_URL,
+            ...(result.reference_sha256 ? { reference_sha256: result.reference_sha256 } : {}) };
         }
         await delay(200);
       }

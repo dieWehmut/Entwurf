@@ -13,7 +13,7 @@ test('authentication is the first frame and commands are ignored until authentic
   new CompanionConnection(config, { WebSocket: Socket, onCommand: message => commands.push(message) });
   const socket = Socket.latest;
   socket.onopen();
-  assert.deepEqual(socket.sent, [{ type: 'authenticate', token: config.extension_token }]);
+  assert.deepEqual(socket.sent, [{ type: 'authenticate', token: config.extension_token, style_reference_v1: true }]);
   assert.equal(socket.url.includes(config.extension_token), false);
   await socket.onmessage({ data: JSON.stringify({ type: 'start', run: {} }) });
   assert.equal(commands.length, 0);
@@ -39,5 +39,24 @@ test('keepalive sends independently of an unfinished discovery command and only 
   assert.deepEqual(socket.sent.at(-1), { type: 'keepalive' });
   socket.readyState = 3;
   assert.equal(client.keepAlive(), false);
+  client.close();
+});
+
+test('only an authenticated start can carry a large reference', async () => {
+  const seen = [], errors = [];
+  const client = new CompanionConnection(config, { WebSocket: Socket, onCommand: m => seen.push(m.type), onError: e => errors.push(e) });
+  const socket = Socket.latest;
+  socket.onopen();
+  const send = body => socket.onmessage({ data: JSON.stringify(body) });
+  const reference = { base64: 'A'.repeat(2 * 1024 * 1024) };
+  const task = { type: 'start', run: { style_reference: reference } };
+  await send(task);
+  await send({ type: 'authenticated' });
+  await send({ ...task, type: 'probe' });
+  await send({ type: 'start', run: { prompt: reference.base64 } });
+  await send({ type: 'start', run: { style_reference: { base64: reference.base64.repeat(3) } } });
+  await send(task);
+  assert.deepEqual(seen, ['start']);
+  assert.deepEqual(errors, Array(4).fill('invalid_companion_message'));
   client.close();
 });

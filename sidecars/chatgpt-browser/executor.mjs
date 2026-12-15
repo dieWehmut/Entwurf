@@ -3,9 +3,32 @@ import { IMAGES_URL } from './images.mjs';
 const identity = ['run_id', 'task_id', 'base_version_id', 'prompt_sha256'];
 const terminal = new Set(['completed', 'cancelled', 'failed']);
 export const MAX_BYTES = 32 * 1024 * 1024;
+export const MAX_STYLE_REFERENCE_BYTES = 4 * 1024 * 1024;
 const GENERATION_WINDOW_MS = 10 * 60 * 1000;
+const STYLE_REFERENCE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 export async function sha256(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
+}
+export async function decodeStyleReference(reference) {
+  if (!reference || typeof reference !== 'object' || Array.isArray(reference) ||
+      Object.keys(reference).sort().join(',') !== 'base64,mime_type,sha256') throw new Error('invalid_style_reference');
+  const { sha256: digest, mime_type, base64 } = reference;
+  if (typeof digest !== 'string' || digest.length !== 64 || !/^[0-9a-f]{64}$/.test(digest) ||
+      !STYLE_REFERENCE_MIME_TYPES.has(mime_type) || typeof base64 !== 'string' ||
+      base64.length < 4 || base64.length % 4 !== 0 ||
+      base64.length > Math.ceil(MAX_STYLE_REFERENCE_BYTES / 3) * 4) {
+    throw new Error('invalid_style_reference');
+  }
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  const decodedLength = (base64.length / 4) * 3 - padding;
+  if (decodedLength < 1 || decodedLength > MAX_STYLE_REFERENCE_BYTES) throw new Error('invalid_style_reference');
+  let content;
+  try { content = atob(base64); } catch { throw new Error('invalid_style_reference'); }
+  if (content.length !== decodedLength || btoa(content) !== base64) throw new Error('invalid_style_reference');
+  const bytes = new Uint8Array(content.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = content.charCodeAt(i);
+  if (await sha256(bytes) !== digest) throw new Error('reference_hash_mismatch');
+  return bytes;
 }
 export function safeCode(error) {
   const code = error?.message;
@@ -152,8 +175,18 @@ export class RunExecutor {
     if (typeof run.prompt !== 'string' || !run.prompt.trim() || new TextEncoder().encode(run.prompt).length > 256 * 1024) throw new Error('invalid_prompt');
     if (await sha256(new TextEncoder().encode(run.prompt)) !== run.prompt_sha256) throw new Error('prompt_hash_mismatch');
     const old = await this.store.get(run.run_id);
+    let reference_sha256;
     if (old) {
       if (identity.some(key => old[key] !== run[key])) throw new Error('run_conflict');
+      if (old.reference_sha256 !== (run.style_reference?.sha256 ?? run.reference_sha256)) throw new Error('reference_changed');
+    }
+    if (run.style_reference !== undefined) {
+      await decodeStyleReference(run.style_reference);
+      reference_sha256 = run.style_reference.sha256;
+      if (run.reference_sha256 !== reference_sha256) throw new Error('reference_hash_mismatch');
+    } else if (run.reference_sha256 !== undefined) throw new Error('invalid_style_reference');
+    if (old) {
+      if (old.reference_sha256 !== reference_sha256) throw new Error('reference_changed');
       // A process can die between recording intent and observing the click. Never replay it.
       if (['preparing', 'submit_intent'].includes(old.phase)) {
         old.phase = old.phase === 'submit_intent' ? 'submission_uncertain' : 'failed';
@@ -166,11 +199,13 @@ export class RunExecutor {
     if (this.active || persistedActive) throw new Error('run_active');
     this.active = run.run_id;
     const record = Object.fromEntries(identity.map(key => [key, run[key]]));
+    if (reference_sha256 !== undefined) record.reference_sha256 = reference_sha256;
     record.phase = 'preparing';
     await this.report(record);
     try {
       const prepared = await this.transport.prepare(run);
       if (prepared?.entry_url !== IMAGES_URL) throw new Error('image_intent_unverified');
+      if (reference_sha256 !== undefined && prepared?.reference_sha256 !== reference_sha256) throw new Error('reference_upload_unverified');
       record.entry_url = IMAGES_URL;
       record.target = prepared.target;
       if (this.cancelled.has(run.run_id)) throw new Error('cancelled');

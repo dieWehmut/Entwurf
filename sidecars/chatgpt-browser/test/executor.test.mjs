@@ -1,11 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { RunExecutor } from '../executor.mjs';
+import { MAX_STYLE_REFERENCE_BYTES, RunExecutor } from '../executor.mjs';
 
 const prompt = 'Generate a blue circle.';
 const request = { run_id: 'run-1', task_id: 'task-1', base_version_id: 'version-1', prompt,
   prompt_sha256: createHash('sha256').update(prompt).digest('hex') };
+const referenceBytes = Buffer.from('reference-image!');
+const referenceSha256 = createHash('sha256').update(referenceBytes).digest('hex');
+const styleReference = { sha256: referenceSha256, mime_type: 'image/png', base64: referenceBytes.toString('base64') };
+const referenceRequest = { ...request, reference_sha256: referenceSha256, style_reference: styleReference };
 function harness(records = new Map(), failure = null, options = {}) {
   const events = [], actions = [];
   const transport = {
@@ -257,4 +261,97 @@ test('recovery does not replay an unverified pending image from an earlier adapt
   h.records.set(request.run_id, { run_id: request.run_id, phase: 'awaiting_import' });
   assert.equal((await h.executor.status(request.run_id)).detail, 'artifact_unverified');
   assert.equal(h.events.some(event => event.type === 'artifact'), false);
+});
+
+test('a valid style reference is validated and only its hash is persisted', async () => {
+  const h = harness();
+  h.executor.transport.prepare = async run => {
+    h.actions.push(['prepare', run.run_id]);
+    assert.deepEqual(run.style_reference, styleReference);
+    assert.equal(run.reference_sha256, referenceSha256);
+    return { target: 7, entry_url: 'https://chatgpt.com/images', reference_sha256: referenceSha256 };
+  };
+  const started = await h.executor.start(referenceRequest);
+  assert.equal(started.phase, 'submitted');
+  assert.equal(started.reference_sha256, referenceSha256);
+  assert.equal('style_reference' in started, false);
+  assert.equal('base64' in started, false);
+  assert.equal(JSON.stringify(started).includes(styleReference.base64), false);
+  await h.executor.start(referenceRequest);
+  assert.equal(h.actions.filter(action => action[0] === 'prepare').length, 1);
+  assert.equal(h.actions.filter(action => action[0] === 'submit').length, 1);
+});
+
+test('a bare digest cannot be sent as a text-only request', async () => {
+  const h = harness();
+  await assert.rejects(h.executor.start({ ...request, reference_sha256: referenceSha256 }), /invalid_style_reference/);
+  assert.equal(h.actions.length, 0);
+});
+
+test('style reference payload is exact, canonical, and size-capped before decoding', async () => {
+  const tooLong = 'A'.repeat(Math.ceil(MAX_STYLE_REFERENCE_BYTES / 3) * 4 + 4);
+  const cases = [
+    { ...styleReference, extra: true },
+    { ...styleReference, mime_type: 'image/gif' },
+    { ...styleReference, sha256: 'A'.repeat(64) },
+    { ...styleReference, base64: `data:image/png;base64,${styleReference.base64}` },
+    { ...styleReference, base64: styleReference.base64.replace(/=+$/, '') },
+    { ...styleReference, base64: 'YR==' },
+    { ...styleReference, base64: tooLong }
+  ];
+  for (const style_reference of cases) {
+    const h = harness();
+    await assert.rejects(h.executor.start({ ...referenceRequest, style_reference }), /invalid_style_reference/);
+    assert.equal(h.actions.length, 0);
+    assert.equal(h.records.size, 0);
+  }
+});
+
+test('style reference hashes must match decoded bytes and the forwarded run', async () => {
+  const wrong = '0'.repeat(64);
+  for (const run of [
+    { ...referenceRequest, style_reference: { ...styleReference, sha256: wrong } },
+    { ...referenceRequest, reference_sha256: wrong }
+  ]) {
+    const h = harness();
+    await assert.rejects(h.executor.start(run), /reference_hash_mismatch/);
+    assert.equal(h.actions.length, 0);
+  }
+});
+
+test('a reference request cannot submit until prepare echoes the reference hash', async () => {
+  for (const prepared of [
+    { target: 7, entry_url: 'https://chatgpt.com/images' },
+    { target: 7, entry_url: 'https://chatgpt.com/images', reference_sha256: '0'.repeat(64) }
+  ]) {
+    const h = harness();
+    h.executor.transport.prepare = async () => prepared;
+    const record = await h.executor.start(referenceRequest);
+    assert.equal(record.phase, 'failed');
+    assert.equal(record.detail, 'reference_upload_unverified');
+    assert.equal(record.reference_sha256, referenceSha256);
+    assert.equal(h.actions.filter(action => action[0] === 'submit').length, 0);
+  }
+});
+
+test('duplicate runs cannot change or drop a style reference', async () => {
+  const h = harness();
+  h.executor.transport.prepare = async () => ({ target: 7, entry_url: 'https://chatgpt.com/images', reference_sha256: referenceSha256 });
+  await h.executor.start(referenceRequest);
+  const otherBytes = Buffer.from('another-reference');
+  const otherHash = createHash('sha256').update(otherBytes).digest('hex');
+  await assert.rejects(h.executor.start({ ...referenceRequest, reference_sha256: otherHash,
+    style_reference: { ...styleReference, sha256: otherHash, base64: otherBytes.toString('base64') } }), /reference_changed/);
+  await assert.rejects(h.executor.start({ ...referenceRequest, reference_sha256: 'f'.repeat(64),
+    style_reference: { ...styleReference, sha256: 'f'.repeat(64) } }), /reference_changed/);
+  await assert.rejects(h.executor.start(request), /reference_changed/);
+  assert.equal(h.actions.filter(action => action[0] === 'submit').length, 1);
+});
+
+test('normal runs persist no reference fields', async () => {
+  const h = harness();
+  await h.executor.start(request);
+  const record = h.records.get('run-1');
+  assert.equal('reference_sha256' in record, false);
+  assert.equal('style_reference' in record, false);
 });
