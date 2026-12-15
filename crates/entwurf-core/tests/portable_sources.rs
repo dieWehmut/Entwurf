@@ -139,7 +139,7 @@ fn unsafe_relative_records_and_wrong_content_never_create_versions() {
 #[test]
 fn linked_original_or_source_directory_cannot_supply_evidence() {
     use std::os::unix::fs::symlink;
-    for link in ["leaf", "directory", "hardlink"] {
+    for link in ["leaf", "directory"] {
         let (dir, root, task) = project_with(|hash| format!("sources/{hash}"));
         let mut ws = Workspace::open(&root).unwrap();
         let source = &ws.project().current_ir(&task).unwrap().sources[0];
@@ -150,15 +150,25 @@ fn linked_original_or_source_directory_cannot_supply_evidence() {
                 fs::rename(root.join("sources"), &external).unwrap();
                 symlink(&external, root.join("sources")).unwrap();
             }
-            "leaf" => {
+            _ => {
                 fs::rename(&file, &external).unwrap();
                 symlink(&external, &file).unwrap();
             }
-            _ => fs::hard_link(&file, &external).unwrap(),
         }
         assert!(reparse(&mut ws, &task, 0).is_err(), "accepted {link}");
         assert_eq!(ws.project().task(&task).unwrap().versions.len(), 1);
     }
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn hardlinked_original_cannot_supply_evidence() {
+    let (dir, root, task) = project_with(|hash| format!("sources/{hash}"));
+    let mut ws = Workspace::open(&root).unwrap();
+    let source = &ws.project().current_ir(&task).unwrap().sources[0];
+    fs::hard_link(root.join(&source.stored_path), dir.path().join("outside")).unwrap();
+    assert!(reparse(&mut ws, &task, 0).is_err());
+    assert_eq!(ws.project().task(&task).unwrap().versions.len(), 1);
 }
 
 #[test]

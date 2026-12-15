@@ -44,20 +44,6 @@ fn dimensions(bytes: &[u8], mime: &str) -> Result<(u32, u32)> {
     Ok((width, height))
 }
 impl Workspace {
-    fn generated_directory(&self, create: bool) -> Result<PathBuf> {
-        let root = fs::canonicalize(self.root()).map_err(|e| EntwurfError::read(self.root(), e))?;
-        let directory = root.join("generated");
-        if create {
-            fs::create_dir_all(&directory).map_err(|e| EntwurfError::write(&directory, e))?;
-        }
-        if fs::canonicalize(&directory).map_err(|e| EntwurfError::read(&directory, e))? != directory
-        {
-            return Err(invalid(
-                "generated image directory is outside project-owned storage",
-            ));
-        }
-        Ok(directory)
-    }
     #[allow(clippy::too_many_arguments)]
     pub fn import_generated_image(
         &mut self,
@@ -117,13 +103,8 @@ impl Workspace {
         if task.current_version.as_deref() != Some(base_version_id) {
             return Err(invalid("generated image base version changed; start a new generation for the current version"));
         }
-        let path = self.generated_directory(true)?.join(expected_sha256);
+        let path = self.paths.generated_location(expected_sha256, None)?;
         if fs::exists(&path) {
-            if fs::canonicalize(&path).map_err(|e| EntwurfError::read(&path, e))? != path {
-                return Err(invalid(
-                    "generated image path is outside project-owned storage",
-                ));
-            }
             let file = fs::File::open(&path).map_err(|e| EntwurfError::read(&path, e))?;
             let metadata = file.metadata().map_err(|e| EntwurfError::read(&path, e))?;
             if !metadata.is_file() || metadata.len() != bytes.len() as u64 {
@@ -181,13 +162,9 @@ impl Workspace {
         if !hash_valid(&image.sha256) || image.byte_len > MAX_BYTES as u64 {
             return Err(invalid("invalid stored generated image identity"));
         }
-        let path = self.generated_directory(false)?.join(&image.sha256);
-        if fs::canonicalize(&image.stored_path)
-            .map_err(|e| EntwurfError::read(&image.stored_path, e))?
-            != path
-        {
-            return Err(invalid("generated image is outside project-owned storage"));
-        }
+        let path = self
+            .paths
+            .generated_location(&image.sha256, Some(&image.stored_path))?;
         let file = fs::File::open(&path).map_err(|e| EntwurfError::read(&path, e))?;
         let metadata = file.metadata().map_err(|e| EntwurfError::read(&path, e))?;
         if !metadata.is_file() || metadata.len() != image.byte_len {

@@ -30,6 +30,13 @@ pub struct ProjectPaths {
     pub root: PathBuf,
 }
 
+#[cfg(all(windows, not(feature = "browser")))]
+fn reparse_point(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
 impl ProjectPaths {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
@@ -43,27 +50,66 @@ impl ProjectPaths {
     pub fn sources_dir(&self) -> PathBuf {
         self.root.join("sources")
     }
-    /// The hash, never a path supplied by an IR, selects a retained original.
-    /// Refuse a redirected directory or leaf before opening an existing file.
-    fn source_location(&self, digest: &str, creating: bool) -> Result<PathBuf> {
-        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+    /// A saved location may belong to an earlier copy of the project. Check
+    /// only its shape. The current project and the digest select the file.
+    fn check_stored_location(&self, folder: &str, digest: &str, recorded: &str) -> Result<()> {
+        let stored = recorded.replace('\\', "/");
+        let relative = format!("{folder}/{digest}");
+        let absolute = stored.starts_with('/')
+            || (stored.starts_with(|c: char| c.is_ascii_alphabetic())
+                && stored.get(1..3) == Some(":/"));
+        let legacy = !fs::path_is_absolute(&self.root)
+            && Path::new(recorded) == self.root.join(folder).join(digest);
+        if stored.contains('\0')
+            || stored.split('/').any(|part| part == "..")
+            || !(stored.strip_prefix("./").unwrap_or(&stored) == relative
+                || legacy
+                || (absolute && stored.ends_with(&format!("/{relative}"))))
+        {
             return Err(EntwurfError::InvalidInput(
-                "invalid retained source hash".into(),
+                "invalid retained file location".into(),
             ));
         }
+        Ok(())
+    }
+
+    /// A new import has no recorded location. Existing metadata must never
+    /// cause directories to be created or a stale absolute path to be opened.
+    fn retained_location(
+        &self,
+        folder: &str,
+        digest: &str,
+        recorded: Option<&str>,
+    ) -> Result<PathBuf> {
+        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(EntwurfError::InvalidInput(
+                "invalid retained file hash".into(),
+            ));
+        }
+        if let Some(recorded) = recorded {
+            self.check_stored_location(folder, digest, recorded)?;
+        }
+        let creating = recorded.is_none();
         let root = fs::canonicalize(&self.root).map_err(|e| EntwurfError::read(&self.root, e))?;
-        let dir = root.join("sources");
+        let dir = root.join(folder);
+        if creating {
+            fs::create_dir_all(&dir).map_err(|e| EntwurfError::write(&dir, e))?;
+        }
         let invalid = || {
             EntwurfError::InvalidInput(
-                "retained source is outside project-owned content-addressed storage".into(),
+                "retained file is outside project-owned content-addressed storage".into(),
             )
         };
         #[cfg(not(feature = "browser"))]
-        if !fs::symlink_metadata(&dir)
-            .map_err(|e| EntwurfError::read(&dir, e))?
-            .is_dir()
         {
-            return Err(invalid());
+            let meta = fs::symlink_metadata(&dir).map_err(|e| EntwurfError::read(&dir, e))?;
+            if !meta.is_dir() {
+                return Err(invalid());
+            }
+            #[cfg(windows)]
+            if reparse_point(&meta) {
+                return Err(invalid());
+            }
         }
         if fs::canonicalize(&dir).map_err(|e| EntwurfError::read(&dir, e))? != dir {
             return Err(invalid());
@@ -79,6 +125,16 @@ impl ProjectPaths {
                 if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
                     return Err(invalid());
                 }
+                #[cfg(windows)]
+                if reparse_point(&meta)
+                    || fs::File::open(&path)
+                        .and_then(winapi_util::file::information)
+                        .map_err(|e| EntwurfError::read(&path, e))?
+                        .number_of_links()
+                        != 1
+                {
+                    return Err(invalid());
+                }
             }
             Err(e) if creating && e.kind() == std::io::ErrorKind::NotFound => return Ok(path),
             Err(e) => return Err(EntwurfError::read(&path, e)),
@@ -92,28 +148,16 @@ impl ProjectPaths {
         }
         Ok(path)
     }
+    pub(crate) fn generated_location(
+        &self,
+        digest: &str,
+        recorded: Option<&str>,
+    ) -> Result<PathBuf> {
+        self.retained_location("generated", digest, recorded)
+    }
     pub(crate) fn open_retained(&self, source: &SourceFile) -> Result<(PathBuf, fs::File)> {
-        // A portable project can use either slash convention. Older desktop
-        // projects retain an absolute location, which may predate a move.
-        // Check its shape only. Never follow it back to another workspace.
-        let stored = source.stored_path.replace('\\', "/");
-        let relative = format!("sources/{}", source.content_hash);
-        let location = Path::new(&source.stored_path);
-        let absolute = fs::path_is_absolute(location)
-            || (stored.starts_with(|c: char| c.is_ascii_alphabetic())
-                && stored.get(1..3) == Some(":/"));
-        let legacy = !fs::path_is_absolute(&self.root)
-            && location == self.sources_dir().join(&source.content_hash);
-        if stored.split('/').any(|part| part == "..")
-            || !(stored.strip_prefix("./").unwrap_or(&stored) == relative
-                || legacy
-                || (absolute && stored.ends_with(&format!("/{relative}"))))
-        {
-            return Err(EntwurfError::InvalidInput(
-                "invalid retained source location".into(),
-            ));
-        }
-        let path = self.source_location(&source.content_hash, false)?;
+        let path =
+            self.retained_location("sources", &source.content_hash, Some(&source.stored_path))?;
         let file = fs::File::open(&path).map_err(|e| EntwurfError::read(&path, e))?;
         let meta = file.metadata().map_err(|e| EntwurfError::read(&path, e))?;
         if !meta.is_file() || meta.len() != source.byte_len {
@@ -590,7 +634,7 @@ pub fn copy_source(
         ));
     }
     paths.ensure()?;
-    let path = paths.source_location(&actual_hash, true)?;
+    let path = paths.retained_location("sources", &actual_hash, None)?;
     write_immutable(&path, &bytes)?;
     Ok(paths.sources_dir().join(actual_hash))
 }

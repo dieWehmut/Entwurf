@@ -1445,6 +1445,7 @@ dependencies = [
  "typst-svg",
  "uuid",
  "walkdir",
+ "winapi-util",
 ]
 
 [[package]]
