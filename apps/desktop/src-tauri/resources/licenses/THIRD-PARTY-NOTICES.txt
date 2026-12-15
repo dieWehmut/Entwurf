@@ -2342,6 +2342,14 @@ font:Typst bundled fonts@0.15.1
 License: SEE-NOTICE
 Notices: 80ac46fb7d70f1c30bf0c14d3408e6a6f0f9cc9997a00b592aa0d2c8a5243a9d
 
+npm:@pdf-lib/standard-fonts@1.0.0
+License: MIT
+Notices: 45cc2bb9957ed43f5c7f5eb1912f9f670730394d614079510477cae626194649
+
+npm:@pdf-lib/upng@1.0.1
+License: MIT
+Notices: c1fb8861eca211bf5aea574358aba7039396c0c1824c2a1477cc126d398efd89
+
 npm:@tauri-apps/api@2.12.4
 License: Apache-2.0 OR MIT
 Notices: 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594, 9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d
@@ -2382,6 +2390,10 @@ npm:pako@1.0.11
 License: (MIT AND Zlib)
 Notices: a04665b3b2de56c66730c1f720f528175739e4104f79073614aa611da1e85539
 
+npm:pdf-lib@1.17.1
+License: MIT
+Notices: f2c9fc00fdb66eb99ac156ba52d734af66d8d309f65753ae809ad34ee2883bcb
+
 npm:pdfjs-dist@5.7.284
 License: Apache-2.0
 Notices: 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594, 286e4fd7b447330b2c88e23890e3cd0a9d38cb398d4a59cb247f578ccbda3213, 36d847ae882f6574ebc72f56a4f354e4f104fde4a584373496482e97d52d31bc, 717fc62da03292dbb4dd0c8280bd4ce7bb8550dcf31d772bc93455fb50313425, 93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b, 9e66b7f1b934a28b37f3bc4dac97915de1674271e79a0a88182a18ed9731b4d1, a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6, aa92ab5a472974865a96fd4a4e9c13bb41bf6fe1b309cb6b8da48bc9e19839a2, aad3cce09842e00e9e11ad5e8fef8cc02fbc3a3768fe2f007443b9cee37aaee5, b578cdd2345840ada550bd12519533812320d5f1d21cf4c1c7e1b1b0a31c98b7, eb5104ca33552be007857a28351bc408f379ddd4bfacab1226b09c6d1e9fd7c4
@@ -2413,6 +2425,10 @@ Notices: b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1
 npm:tr46@0.0.3
 License: MIT
 Notices: 7bdee23c9759faa3a32a261716fc14fb7c04248b92f0f4cb3f5cf07200c38f26, eeed1ca176eebad5c73870e233cfff03981fecd319c969475dfa3633036c336b
+
+npm:tslib@1.14.1
+License: 0BSD
+Notices: 210b19e543130388c68654b7497e967119ce17145f66ab7d85688fbd70f08751
 
 npm:utif@3.1.0
 License: MIT
@@ -6769,6 +6785,22 @@ DEALINGS IN THE SOFTWARE.
 
 
 ================================================================================
+NOTICE SHA256 210b19e543130388c68654b7497e967119ce17145f66ab7d85688fbd70f08751
+================================================================================
+Copyright (c) Microsoft Corporation.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
+================================================================================
 NOTICE SHA256 219920e865eee70b7dcfc948a86b099e7f4fe2de01bcca2ca9a20c0a033f2b59
 ================================================================================
 Copyright 2016 Nika Layzell
@@ -11067,6 +11099,32 @@ NOTICE SHA256 457b464bc0fba8a3d67d2458569104f5611869f0c1563a1a12d9c51a0bca9261
 MIT License
 
 Copyright (c) 2019 Kornel
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================================
+NOTICE SHA256 45cc2bb9957ed43f5c7f5eb1912f9f670730394d614079510477cae626194649
+================================================================================
+MIT License
+
+Copyright (c) 2018 Andrew Dillon
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -31463,6 +31521,32 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+
+================================================================================
+NOTICE SHA256 f2c9fc00fdb66eb99ac156ba52d734af66d8d309f65753ae809ad34ee2883bcb
+================================================================================
+MIT License
+
+Copyright (c) 2019 Andrew Dillon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 
 ================================================================================

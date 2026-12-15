@@ -19,11 +19,11 @@
   ],
   "input_hash_normalization": "UTF-8, CRLF normalized to LF for identical Windows and Unix checkouts",
   "inputs": {
-    "Cargo.lock": "0a088eea8d3b84c552dfdb08977f882208eb3430ade78e8197a660a08c3fdd5e",
-    "apps/desktop/pnpm-lock.yaml": "df86e8de79926dc7a021778b1685e335cc4aff8affbba0979e02f03593f6366c",
+    "Cargo.lock": "5c5396b0137342c84ea81e19eaa677254eed1d3ce13b5d9f72151bba3263c8bb",
+    "apps/desktop/pnpm-lock.yaml": "5dddc9929866e3f8de0ccd126a56aa752575983b7c91ddc3a3eb340159c8dedd",
     "apps/desktop/src-tauri/resources/gpt-bridge/Entwurf.Bridge.deps.json": "b0066fd86012d9da7f7a817c4ab8c555ba70b1f0f1cad5721348d5063699a0b2"
   },
-  "package_count": 614,
+  "package_count": 618,
   "unresolved": [],
   "packages": [
     {
@@ -8540,6 +8540,32 @@
     },
     {
       "ecosystem": "npm",
+      "name": "@pdf-lib/standard-fonts",
+      "version": "1.0.0",
+      "license": "MIT",
+      "source": "https://www.npmjs.com/package/@pdf-lib/standard-fonts/v/1.0.0",
+      "notices": [
+        "45cc2bb9957ed43f5c7f5eb1912f9f670730394d614079510477cae626194649"
+      ],
+      "notice_sources": [
+        "https://www.npmjs.com/package/@pdf-lib/standard-fonts/v/1.0.0#LICENSE.md"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@pdf-lib/upng",
+      "version": "1.0.1",
+      "license": "MIT",
+      "source": "https://www.npmjs.com/package/@pdf-lib/upng/v/1.0.1",
+      "notices": [
+        "c1fb8861eca211bf5aea574358aba7039396c0c1824c2a1477cc126d398efd89"
+      ],
+      "notice_sources": [
+        "https://www.npmjs.com/package/@pdf-lib/upng/v/1.0.1#LICENSE"
+      ]
+    },
+    {
+      "ecosystem": "npm",
       "name": "@tauri-apps/api",
       "version": "2.12.4",
       "license": "Apache-2.0 OR MIT",
@@ -8688,6 +8714,19 @@
     },
     {
       "ecosystem": "npm",
+      "name": "pdf-lib",
+      "version": "1.17.1",
+      "license": "MIT",
+      "source": "https://www.npmjs.com/package/pdf-lib/v/1.17.1",
+      "notices": [
+        "f2c9fc00fdb66eb99ac156ba52d734af66d8d309f65753ae809ad34ee2883bcb"
+      ],
+      "notice_sources": [
+        "https://www.npmjs.com/package/pdf-lib/v/1.17.1#LICENSE.md"
+      ]
+    },
+    {
+      "ecosystem": "npm",
       "name": "pdfjs-dist",
       "version": "5.7.284",
       "license": "Apache-2.0",
@@ -8810,6 +8849,19 @@
       "notice_sources": [
         "docs/licenses/upstream/npm-license-provenance.txt (Entwurf explanatory note; not an upstream license)",
         "https://raw.githubusercontent.com/jsdom/tr46/3a6f29721e7063b9ffd421e461a54beae6170001/LICENSE.md"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "tslib",
+      "version": "1.14.1",
+      "license": "0BSD",
+      "source": "https://www.npmjs.com/package/tslib/v/1.14.1",
+      "notices": [
+        "210b19e543130388c68654b7497e967119ce17145f66ab7d85688fbd70f08751"
+      ],
+      "notice_sources": [
+        "https://www.npmjs.com/package/tslib/v/1.14.1#LICENSE.txt"
       ]
     },
     {
