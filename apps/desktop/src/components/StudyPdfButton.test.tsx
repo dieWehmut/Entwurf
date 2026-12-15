@@ -19,7 +19,12 @@ function setup() {
   const read = vi.fn(async (_command: string, { imageId }: { imageId: string }) => [imageId.charCodeAt(0)]);
   const client = { runtime: "native", available: true, call: read } as unknown as WorkspaceClient;
   const pdf = new Blob(["fixture"], { type: "application/pdf" });
-  const build = vi.spyOn(study, "studyPdf").mockResolvedValue(pdf);
+  const build = vi.fn<(pages: study.StudyImage[]) => Promise<Blob>>().mockResolvedValue(pdf);
+  vi.spyOn(study, "assembleBook").mockImplementation(async (_, count, next) => {
+    const verified = [];
+    for (let i = 0; i < count; i++) verified.push(await next(i));
+    return build(verified);
+  });
   const save = vi.spyOn(study, "saveStudyPdf").mockResolvedValue("fixture.pdf");
   render(<StudyPdfButton client={client} title="测试讲义" pages={images} />);
   return { read, build, save, pdf };
@@ -34,7 +39,7 @@ it("checks original hashes before assembly and retries export without starting a
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "重新导出 PDF" }));
   await screen.findByText("PDF 已保存");
-  expect(build.mock.calls[0][1].map(page => page.bytes[0])).toEqual([97, 98]);
+  expect(build.mock.calls[0][0].map(page => page.bytes[0])).toEqual([97, 98]);
   expect(save).toHaveBeenCalledWith("测试讲义", pdf);
   expect(read.mock.calls.every(([command]) => command === "generated_image_bytes")).toBe(true);
 });

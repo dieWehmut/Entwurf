@@ -20,6 +20,10 @@ export interface StudyImage {
 }
 
 const maxSheets = 16;
+// The generation queue is intentionally short. Exporting existing originals
+// needs no ChatGPT calls and can combine several independent volumes.
+export const maxBookPages = 128;
+export const maxBookBytes = 160 * 1024 * 1024;
 const encoder = new TextEncoder();
 const short = (s: string, n: number) => Array.from(s.trim()).slice(0, n).join("");
 const firstLine = (s: string) => short(s.trim().split(/\r?\n/, 1)[0], 48);
@@ -161,8 +165,15 @@ export async function runStudyQueue<T>(sheets: StudySheet[], generate: (sheet: S
 
 /** Assemble downloaded originals, without cropping, redrawing or replacing pages. */
 export async function studyPdf(title: string, pages: StudyImage[]): Promise<Blob> {
-  if (!pages.length || pages.length > maxSheets) throw new Error("请选择 1 至 16 张已保存的原图。");
-  if (pages.reduce((sum, p) => sum + p.bytes.byteLength, 0) > 160 * 1024 * 1024) throw new Error("图片过大，请分册导出。");
+  return assembleBook(title, pages.length, async index => pages[index]);
+}
+
+// Read and validate only one source at a time, including during multi-task exports.
+export async function assembleBook(title: string, count: number, read: (index: number) => Promise<StudyImage>): Promise<Blob> {
+  if (!Number.isSafeInteger(count) || count < 1 || count > maxBookPages) {
+    throw new Error("请选择 1 至 " + maxBookPages + " 张已保存的原图。");
+  }
+  let totalBytes = 0;
   const { PDFDocument, PageSizes, PDFName, PDFHexString } = await import("pdf-lib");
   const doc = await PDFDocument.create();
   doc.setTitle(short(title, 128) || "学习资料", { showInWindowTitleBar: true });
@@ -170,8 +181,11 @@ export async function studyPdf(title: string, pages: StudyImage[]): Promise<Blob
   doc.setLanguage("zh-CN");
   const context = doc.context;
   const root = context.nextRef();
-  const bookmarks = pages.map(() => context.nextRef());
-  for (const [i, source] of pages.entries()) {
+  const bookmarks = Array.from({ length: count }, () => context.nextRef());
+  for (let i = 0; i < count; i++) {
+    const source = await read(i);
+    totalBytes += source.bytes.byteLength;
+    if (totalBytes > maxBookBytes) throw new Error("图片总量超过 160 MiB，请分册导出。");
     const { bytes, mimeType, width, height } = source;
     const invalid = () => new Error("第 " + (i + 1) + " 页的原图无效或与记录不符，请检查后再导出。");
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
@@ -208,11 +222,11 @@ export async function studyPdf(title: string, pages: StudyImage[]): Promise<Blob
       Title: PDFHexString.fromText(short(source.title, 100) || "第 " + (i + 1) + " 页"),
       Parent: root, Dest: [page.ref, "Fit"],
       ...(i ? { Prev: bookmarks[i - 1] } : {}),
-      ...(i + 1 < pages.length ? { Next: bookmarks[i + 1] } : {}),
+      ...(i + 1 < count ? { Next: bookmarks[i + 1] } : {}),
     }));
   }
   context.assign(root, context.obj({
-    Type: "Outlines", First: bookmarks[0], Last: bookmarks[bookmarks.length - 1], Count: pages.length,
+    Type: "Outlines", First: bookmarks[0], Last: bookmarks[bookmarks.length - 1], Count: count,
   }));
   doc.catalog.set(PDFName.of("Outlines"), root);
   const bytes = await doc.save();

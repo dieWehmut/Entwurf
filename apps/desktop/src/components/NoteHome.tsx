@@ -8,6 +8,7 @@ import { filename } from "../lib/note-generation";
 import type { StudyFormat } from "../lib/study-edition";
 import { noteLibrary } from "../lib/note-library";
 import { noteStyles } from "../lib/note-styles";
+import { BookBinding } from "./BookBinding";
 import { LibraryPicker } from "./LibraryPicker";
 import { StudyReview, studyLabels } from "./StudyReview";
 import { useStudyEdition } from "./useStudyEdition";
@@ -44,6 +45,7 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
   const [styleId, setStyleId] = useState(initialStyle);
   const [custom, setCustom] = useState("");
   const [menu, setMenu] = useState(false);
+  const [binding, setBinding] = useState(false);
   const [picker, setPicker] = useState(false);
   const [format, setFormat] = useState<StudyFormat>("note");
   const [customCount, setCustomCount] = useState<number | null>(null);
@@ -69,7 +71,7 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
   }, [instruction]);
   useEffect(() => {
     if (priorProject.current && priorProject.current !== snapshot?.project.id) {
-      setSelected([]); setIssue(""); setInstruction(""); setPaths([]); setFiles([]); setCustomCount(null); setCustom(""); setPicker(false); setMenu(false);
+      setSelected([]); setIssue(""); setInstruction(""); setPaths([]); setFiles([]); setCustomCount(null); setCustom(""); setPicker(false); setBinding(false); setMenu(false);
     }
     priorProject.current = snapshot?.project.id;
   }, [snapshot?.project.id]);
@@ -120,6 +122,7 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
       setIssue(""); setSetup(false);
     } catch (e) { setIssue(errorMessage(e)); }
   }
+  function openBinding() { setMenu(false); setBinding(true); }
   function addLibrary() { setMenu(false); setPicker(true); }
   function closeLibrary() {
     setPicker(false);
@@ -127,7 +130,7 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
   }
   return <section className={`note-home${edition ? " has-result" : ""}`} aria-labelledby="home-heading">
     {edition && snapshot ? <StudyReview client={client} snapshot={snapshot} edition={edition} progress={progress} locked={locked}
-      recovering={!!active} failed={!!issue} onNew={newNote} onImport={importPage} onContinue={() => { void execute(); }} onStop={stop}/>
+      recovering={!!active} failed={!!issue} onNew={newNote} onImport={importPage} onBook={openBinding} onContinue={() => { void execute(); }} onStop={stop}/>
       : <>
     <header className="note-intro">
       <svg viewBox="0 0 96 68" width="96" height="68" fill="none" aria-hidden="true">
@@ -178,6 +181,8 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
             <button type="button" onClick={attach}><Paperclip size={17}/>添加本地文件</button>
             <small>可多选 PDF、文档和图片</small>
             <button type="button" onClick={addLibrary}><Library size={17}/>从资料库选择</button>
+            {!!snapshot?.project.generated_images?.length &&
+              <button type="button" onClick={openBinding}><BookOpenText size={17}/>合并成册</button>}
           </div>}
         </div>
         <button type="button" className="note-library-shortcut" onClick={addLibrary} disabled={disabled} aria-label="打开资料库" aria-haspopup="dialog"
@@ -218,6 +223,7 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
     {issue && <div className="note-error" role="alert"><span>{issue}</span>
       {setup && <button type="button" disabled={locked} onClick={() => { void connect(); }}>连接浏览器扩展</button>}
       {!setup && snapshot?.selected_task_id && <button type="button" disabled={locked} onClick={onTask}>查看任务</button>}</div>}
+    {binding && snapshot && <BookBinding key={snapshot.project.id} client={client} snapshot={snapshot} onClose={() => setBinding(false)}/>}
     {picker && <LibraryPicker items={library} selected={selected} onClose={closeLibrary} onAttach={() => { setPicker(false); attach(); }}
       onApply={ids => { setSelected(ids); closeLibrary(); setIssue(""); }} />}
   </section>;

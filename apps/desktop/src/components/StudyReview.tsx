@@ -22,11 +22,12 @@ interface Props {
   failed: boolean;
   onContinue: () => void;
   onNew: () => void;
+  onBook: () => void;
   onImport: (page: StudyPage, file: File) => Promise<void>;
   onStop: () => void;
 }
 
-export function StudyReview({ client, snapshot, edition, progress, locked, recovering, failed, onNew, onImport, onContinue, onStop }: Props) {
+export function StudyReview({ client, snapshot, edition, progress, locked, recovering, failed, onNew, onBook, onImport, onContinue, onStop }: Props) {
   const [chosen, setChosen] = useState<number | null>(null);
   const { target, sheets, title, format } = edition;
   const pages = sheets.flatMap((page, index) => {
@@ -75,6 +76,7 @@ export function StudyReview({ client, snapshot, edition, progress, locked, recov
           <button type="button" aria-label="下一页" disabled={position >= pages.length - 1} onClick={() => setChosen(position + 1)}><ChevronRight size={17}/></button>
           <strong title={selected.title}>{selected.title}</strong>
         </div> : <span className="study-saved"><Check size={16}/>原图已保存</span>}
+        {!progress && !recovering && <button type="button" className="study-bind" disabled={locked} onClick={onBook}>合并成册</button>}
         {!progress && <StudyPdfButton client={client} title={title} pages={pages}
           disabled={locked} label={complete ? "下载 PDF" : `下载已保存的 ${pages.length} 页`}/>}
       </div>

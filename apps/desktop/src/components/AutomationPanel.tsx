@@ -6,6 +6,7 @@ import { AutomationHttpError, createAutomationService, getAutomationAccess, impo
 import { checkWebImages, webImagesRequired, webImageReason } from "../lib/note-generation";
 import { download } from "../lib/web-files";
 import { manualImagePrefix } from "../lib/web-original";
+import { BookBinding } from "./BookBinding";
 import { StudyPdfButton } from "./StudyPdfButton";
 
 const phases = { queued: "等待执行", preparing: "准备 ChatGPT", submitting: "正在提交", generating: "等待生成", downloading: "取回图片", awaiting_import: "等待保存到项目", completed: "图片已入库", paused: "观察已暂停", failed: "执行失败", cancelled: "观察已停止" };
@@ -147,6 +148,7 @@ function RetainedImagePreview({ service, item }: { service: AutomationService; i
   </div>;
 }
 export function GeneratedImageGallery({ snapshot, client }: Pick<Props, "snapshot" | "client">) {
+  const [binding, setBinding] = useState(false);
   const images = snapshot.project.generated_images?.filter(image => image.task_id === snapshot.selected_task_id) ?? [];
   const title = snapshot.project.tasks.find(task => task.id === snapshot.selected_task_id)?.title ?? "图解笔记";
   const pages = images.filter(image => image.base_version_id === snapshot.current_version?.id)
@@ -154,6 +156,8 @@ export function GeneratedImageGallery({ snapshot, client }: Pick<Props, "snapsho
   return images.length ? <section className="panel"><h2>生成图片结果</h2>
     {pages.length > 0 && pages.length <= 16 && <StudyPdfButton client={client} title={title} pages={pages}
       label={pages.length === 1 ? "下载 PDF" : `合并当前版本的 ${pages.length} 张图片为 PDF`}/>}
+    <button type="button" className="secondary-button" onClick={() => setBinding(true)}>合并成册</button>
+    {binding && <BookBinding key={snapshot.project.id} snapshot={snapshot} client={client} onClose={() => setBinding(false)}/>}
     {images.map(image => <GeneratedImageCard key={image.id} image={image} client={client} />)}</section> : null;
 }
 function GeneratedImageCard({ image, client }: { image: GeneratedImage; client: WorkspaceClient }) {

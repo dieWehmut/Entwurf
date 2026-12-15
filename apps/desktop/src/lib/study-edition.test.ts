@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber } from "pdf-lib";
-import { planStudyEdition, runStudyQueue, saveStudyPdf, studyPdf, type StudyPlan } from "./study-edition";
+import { assembleBook, maxBookPages, planStudyEdition, runStudyQueue, saveStudyPdf, studyPdf, type StudyPlan } from "./study-edition";
 
 const plan = (options: Partial<StudyPlan> = {}) => planStudyEdition({
   instruction: "平面几何", custom: "", count: 3, format: "handout",
@@ -102,9 +102,33 @@ describe("study editions", () => {
       expect(bookmark.lookup(PDFName.of("Title"), PDFHexString).decodeText()).toBe(name);
     }
   });
+  it("combines 44 originals without extending the generation queue or reading pages concurrently", async () => {
+    let busy = false;
+    const reads: number[] = [];
+    const file = await assembleBook("数学竞赛合订本", 44, async index => {
+      expect(busy).toBe(false);
+      busy = true;
+      await Promise.resolve();
+      reads.push(index);
+      busy = false;
+      return { ...pixel, title: "专题 " + (index + 1) };
+    });
+    expect(reads).toEqual(Array.from({ length: 44 }, (_, i) => i));
+    const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(file);
+    });
+    const pdf = await PDFDocument.load(bytes);
+    expect(pdf.getPageCount()).toBe(44);
+    const outline = pdf.catalog.lookup(PDFName.of("Outlines"), PDFDict);
+    expect(outline.lookup(PDFName.of("Count"), PDFNumber).asNumber()).toBe(44);
+    expect(outline.lookup(PDFName.of("Last"), PDFDict).lookup(PDFName.of("Title"), PDFHexString).decodeText()).toBe("专题 44");
+  });
   it("rejects missing, mislabeled, corrupted and mismatched originals without skipping pages", async () => {
     await expect(studyPdf("空", [])).rejects.toThrow("原图");
-    await expect(studyPdf("长", Array(17).fill(pixel))).rejects.toThrow("16");
+    await expect(studyPdf("长", Array(maxBookPages + 1).fill(pixel))).rejects.toThrow(String(maxBookPages));
     for (const override of [{ width: 2 }, { height: 0 }, { mimeType: "image/jpeg" }, { bytes: pixel.bytes.slice(0, 3) }]) {
       await expect(studyPdf("图", [pixel, { ...pixel, ...override }])).rejects.toThrow("第 2 页");
     }

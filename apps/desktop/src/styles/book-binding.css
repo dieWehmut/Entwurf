@@ -1,0 +1,109 @@
+.binding {
+  width: min(680px, calc(100vw - 24px)); margin: auto; max-width: none; max-height: none;
+  border: 1px solid var(--border); background: var(--surface-solid); color: var(--text);
+  overflow: hidden; padding: 0; border-radius: 24px; box-shadow: 0 20px 80px #15111f24;
+  --binding-accent: var(--note-purple, #7055bd);
+  --binding-tint: var(--note-hover, var(--bg-soft));
+  --binding-side: 22px;
+}
+.binding::backdrop { background: #17161c54; }
+.binding-shell {
+  display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
+  height: min(714px, 91dvh); font-size: 14px;
+}
+.binding-shell > header, .binding-shell h2, .binding-shell footer, .binding-tools, .binding-options,
+.binding-meta, .binding-group, .binding-select, .binding-options label {
+  display: flex; align-items: center; gap: 10px;
+}
+.binding-shell > header, .binding-shell > footer, .binding-meta, .binding-options {
+  justify-content: space-between; padding: 15px var(--binding-side);
+}
+.binding-shell > header { padding-bottom: 10px; }
+.binding-shell h2 { font-size: 19px; font-weight: 580; margin: 0; }
+.binding-shell h2 svg { color: var(--binding-accent); }
+.binding-shell button:where(:not(.study-download, .binding-next, .note-image button)) {
+  color: inherit; border-radius: 18px; min-height: 36px; border: 0;
+  background: transparent; font: inherit; padding: 6px 12px;
+}
+.binding-shell button:where(:not(:disabled, .study-download, .binding-next, .note-image button)):hover {
+  background: var(--binding-tint);
+}
+.binding-shell button:disabled { opacity: .4; }
+.binding-shell button.binding-icon {
+  display: inline-grid; place-items: center; padding: 0; height: 36px; width: 36px; color: var(--muted);
+}
+.binding-shell button.binding-icon[aria-expanded="true"] { background: var(--binding-tint); color: var(--text); }
+.binding-shell :is(input, button):focus-visible { outline: 2px solid var(--binding-accent); outline-offset: 1px; }
+.binding-meta { padding-block: 4px; }
+.binding-meta > div {
+  background: var(--binding-tint); display: flex; gap: 2px; padding: 3px;
+  border-radius: 14px; flex-shrink: 0;
+}
+.binding-meta div button { border-radius: 11px; color: var(--muted); white-space: nowrap; }
+.binding-meta div button[aria-pressed="true"], .binding-meta div button[aria-pressed="true"]:hover {
+  color: var(--text); background: var(--surface-solid); box-shadow: 0 1px 4px #2018321c;
+}
+.binding-shell input:not([type="checkbox"]) {
+  font: inherit; width: 100%; min-width: 0; border: 1px solid var(--border);
+  padding: 9px 12px; background: transparent; border-radius: 12px; color: var(--text);
+}
+.binding-options { min-height: 42px; font-size: 13px; color: var(--muted); padding-block: 4px; }
+.binding-options button { margin-left: -8px; }
+.binding-options label { gap: 6px; cursor: pointer; }
+.binding-options input { width: 16px; height: 16px; accent-color: var(--binding-accent); }
+.binding-list {
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  border-block: 1px solid var(--border); padding: 6px calc(var(--binding-side) - 10px) 12px;
+}
+.binding-list p { padding: 30px; text-align: center; color: var(--muted); }
+.binding-list section { margin: 8px 0 14px; }
+.binding-shell .binding-group {
+  width: 100%; justify-content: space-between; color: var(--text); text-align: left;
+}
+.binding-group strong { min-width: 0; overflow-wrap: anywhere; font-weight: 570; }
+.binding-group span { flex: none; color: var(--binding-accent); font-size: 13px; }
+.binding-row { display: grid; align-items: center; gap: 8px; grid-template-columns: minmax(0,1fr) auto; padding-right: 6px; }
+.binding-row:hover { background: var(--binding-tint); border-radius: 14px; }
+.binding-row button.binding-select { border-radius: 14px; text-align: left; padding-block: 10px; }
+.binding-select i { display: grid; flex: none; place-items: center; border: 1px solid var(--border-strong); width: 20px; height: 20px; border-radius: 6px; }
+.binding-select[aria-checked="true"] i { background: var(--binding-accent); border-color: transparent; color: var(--surface-solid); }
+.binding-select span, .binding-sort label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.binding-row small { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); text-overflow: ellipsis; overflow: hidden; }
+.binding-tools { gap: 0; }
+.binding-sort { grid-template-columns: 28px minmax(0, 1fr) auto; padding-block: 8px; }
+.binding-sort > span { text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.binding-sort label { padding: 4px; }
+.binding-image { padding: 12px; }
+.binding-image .note-image-open img { max-height: 33dvh; }
+.binding-shell > p[role=alert] { color: var(--warn); background: var(--warn-wash); padding: 8px var(--binding-side); margin: 0; }
+.binding-shell footer { grid-row: 6; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
+.binding-shell button.binding-next, .binding-shell button.binding-next:hover:not(:disabled) {
+  background: var(--text); color: var(--surface-solid); padding: 6px 18px; font: inherit;
+  font-weight: 550; border-radius: 20px; border: 0; min-height: 38px;
+}
+@media (max-width: 560px) {
+  .binding { --binding-side: 14px; }
+  .binding-shell { height: 94dvh; }
+  .binding-shell > header, .binding-shell > footer { padding-block: 10px; }
+  .binding-meta { flex-wrap: wrap; }
+  .binding-meta > div { width: 100%; }
+  .binding-meta button { flex: 1; }
+  .binding-sort { grid-template-columns: 22px minmax(0,1fr); gap: 4px; }
+  .binding-tools { grid-column: 2; justify-content: flex-end; gap: 6px; }
+  .binding-shell button.binding-icon { width: 40px; height: 40px; }
+  .binding-options { gap: 3px; font-size: 12px; }
+  .binding-options button { padding-inline: 6px; }
+}
+@media (max-height: 480px) {
+  .binding-shell { height: 98dvh; }
+  .binding-shell > header, .binding-shell > footer { padding-block: 4px; }
+}
+.study-review-bar .study-bind {
+  white-space: nowrap; margin-left: auto; background: transparent; border: none; font: inherit;
+  font-size: 13px; color: var(--muted); border-radius: 20px; min-height: 36px; padding: 0 12px;
+}
+.study-review-bar .study-bind:hover { color: var(--text); background: var(--note-hover); }
+@media (max-width: 740px) {
+  .study-review-bar { flex-wrap: wrap; }
+  .study-review-bar .study-turn > strong { display: none; }
+}
