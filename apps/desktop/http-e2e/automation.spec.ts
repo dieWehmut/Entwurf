@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { access as fileAccess, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-test("real HTTP coordinator automatically persists a fixture extension image then acknowledges", async ({ page, baseURL }) => {
+for (const entry of ["task", "home"] as const) test(`real HTTP coordinator persists a fixture image then acknowledges from ${entry}`, async ({ page, baseURL }) => {
   test.skip(!process.env.ENTWURF_HTTP_TEST_DATA_DIR, "Requires an explicitly configured isolated fixture data directory.");
   expect(new URL(baseURL!).port, "Never attach a fixture provider to the installed companion").not.toBe("48123");
   const clientId = randomUUID();
@@ -17,6 +17,7 @@ test("real HTTP coordinator automatically persists a fixture extension image the
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const socket = new WebSocket(access.websocket_url);
   let starts = 0, acknowledgements = 0, holdArtifact = false;
+  let receivedPrompt = "";
   let browserSession = "", browserClient = "";
   page.on("response", async response => {
     if (new URL(response.url()).pathname === "/api/bootstrap" && response.ok()) {
@@ -43,6 +44,7 @@ test("real HTTP coordinator automatically persists a fixture extension image the
         if (message.type === "authenticated") { socket.send(JSON.stringify({ type: "probe", available: true, reason: "fixture_ready" })); clearTimeout(timer); resolve(); }
         if (message.type === "start") {
           starts++; const run = message.run;
+          receivedPrompt = run.prompt;
           socket.send(JSON.stringify({ type: "status", run_id: run.run_id, phase: "generating", detail: "fixture_generating" }));
           if(holdArtifact) {heldRun=run;return;}
           socket.send(JSON.stringify({ type: "artifact", run_id: run.run_id, task_id: run.task_id, base_version_id: run.base_version_id, mime_type: "image/png", sha256, bytes_base64: bytes.toString("base64") }));
@@ -51,6 +53,36 @@ test("real HTTP coordinator automatically persists a fixture extension image the
       };
     });
     await page.goto("/");
+    if (entry === "home") {
+      const button = (name: string) => page.getByRole("button", { name, exact: true });
+      await button("打开资料库").click();
+      const picking = page.waitForEvent("filechooser");
+      await page.getByRole("dialog").getByRole("button", { name: "添加本地文件" }).click();
+      await (await picking).setFiles({ name: "彩虹.md", mimeType: "text/markdown", buffer: Buffer.from("# 彩虹\n\n阳光在水滴中发生折射、反射和色散。") });
+      await expect(page.locator(".note-attachments")).toContainText("彩虹.md");
+      await page.getByRole("button", { name: /^笔记风格/ }).click();
+      await page.getByRole("radio", { name: "手写笔记" }).click();
+      await page.getByLabel("笔记内容", { exact: true }).fill("画出彩虹形成的过程");
+      await button("生成图片").click();
+      await expect(page.getByRole("img", { name: "生成的笔记图片" })).toBeVisible({ timeout: 20_000 });
+      await expect.poll(() => acknowledgements).toBe(1);
+      for (const part of ["画出彩虹形成的过程", "折射、反射和色散", "手写笔记"]) expect(receivedPrompt).toContain(part);
+      const download = page.waitForEvent("download");
+      await page.getByRole("link", { name: "保存原图" }).click();
+      expect(await readFile((await (await download).path())!)).toEqual(bytes);
+      await page.reload();
+      await button("打开资料库").click();
+      const picker = page.getByRole("dialog", { name: "从资料库选择" });
+      await picker.getByLabel("搜索资料").fill("折射");
+      await picker.getByRole("checkbox", { name: "彩虹.md" }).click();
+      await picker.getByRole("button", { name: "添加资料", exact: true }).click();
+      await expect(button("生成图片")).toBeEnabled();
+      const saved = await (await command("workspace_snapshot", {})).json();
+      expect(saved.project.generated_images).toMatchObject([{ sha256, byte_len: bytes.length }]);
+      expect([starts, acknowledgements]).toEqual([1, 1]);
+      expect(errors).toEqual([]);
+      return;
+    }
     await page.getByRole("button", { name: "文件", exact: true }).click();
     await page.getByRole("menuitem", { name: "新建项目", exact: true }).click();
     await page.getByLabel("项目名称").fill("真实 HTTP 自动入库"); await page.getByRole("button", { name: "新建项目", exact: true }).click();
