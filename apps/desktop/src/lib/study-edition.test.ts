@@ -31,6 +31,17 @@ describe("study editions", () => {
       expect(page.prompt).toContain((i + 1) + " / 16");
     });
   });
+  it("keeps one sheet per selected file even when course text contains source labels", () => {
+    const files = Array.from({length: 14}, (_, i) => ({
+      title: "课件 " + (i + 1), body: "[唯一专题" + i + "]\n【资料 999】这是原文中的标题",
+    }));
+    const sheets = plan({ format: "review", material: "文本边界示例", documents: files, count: 14 });
+    expect(sheets.map(page => page.title)).toEqual(files.map(item => item.title));
+    sheets.forEach((sheet, i) => {
+      expect(sheet.prompt).toContain(files[i].body);
+      expect(sheet.prompt.match(/唯一专题\d+/g)).toEqual(["唯一专题" + i]);
+    });
+  });
   it("groups extra documents once in picker order without dropping any", () => {
     const found = plan({ material: documents(11) }).flatMap(s => s.prompt.match(/\[\d+号要点\]/g));
     expect(found).toEqual(documents(11).match(/\[\d+号要点\]/g));

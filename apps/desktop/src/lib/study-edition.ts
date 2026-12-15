@@ -6,6 +6,7 @@ export interface StudyPlan {
   format: StudyFormat;
   instruction: string;
   material: string;
+  documents?: readonly Source[];
   styleId: string;
   custom: string;
   count: number;
@@ -29,7 +30,7 @@ function sourcesFrom(text: string): Source[] {
   const parts = text.replace(/\r\n?/g, "\n").split(/(?=^【资料 \d+】)/mu);
   return parts.map(segment => {
     const header = /^【资料 \d+】([^\n]*)(?:\n|$)/u.exec(segment);
-    const title = header ? short(header[1].replace(/\.pdf$/i, ""), 64) : "";
+    const title = header ? short(header[1].replace(/\.(?:pdf|md|markdown|tex|latex)$/i, ""), 64) : "";
     return { title, body: segment.slice(header?.[0].length ?? 0).trim() };
   }).filter(item => item.body || item.title);
 }
@@ -122,7 +123,9 @@ export function planStudyEdition(input: StudyPlan): StudySheet[] {
   if (!Number.isSafeInteger(total) || total < (format === "mind-map" ? 1 : 2) || total > maxSheets) {
     throw new Error("每份 PDF 请选 2 至 16 页。");
   }
-  const sources = sourcesFrom(material);
+  const sources = input.documents?.length
+    ? input.documents.map(doc => ({ title: short(doc.title, 64), body: doc.body.trim() }))
+    : sourcesFrom(material);
   const sections = spreadSources(sources, total);
   const style = noteStyles.find(item => item.id === styleId);
   return sections.map((page, index) => {
@@ -133,6 +136,7 @@ export function planStudyEdition(input: StudyPlan): StudySheet[] {
     const prompt = [
       "请直接生成一张完整的简体中文学习图片。只输出这一张清晰原图。",
       directions[format], paper, focus,
+      format === "mind-map" ? "每个分支只写关键词、简式或一个短句。" : "标题、题干与解答字号分层。正文尽量在 350 个汉字以内，重点只讲一幅图。不要逐字抄出作图说明、资料标记和文件扩展名。",
       "文字准确可辨，公式、上下标和图中的标记必须一致。内容以给出的主题和资料为准，宁可精简，也不要虚构数据、出处或结论。不要额外输出对话、水印、链接或界面。",
       topic ? "学习要求\n" + topic : "从资料中提取主题。",
       style && style !== noteStyles[0] && style.id !== format ? "在上述版式内借鉴此风格的笔触与配色：" + style.label : "",

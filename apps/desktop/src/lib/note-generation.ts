@@ -17,7 +17,7 @@ export interface NoteTarget {
   task: string;
   version: string;
 }
-export interface Ticket extends NoteTarget { run: string }
+export interface Ticket extends NoteTarget { run: string; sheetId?: string }
 export interface Progress {
   message: string;
   connecting?: boolean;
@@ -151,7 +151,7 @@ function documents(snapshot: WorkspaceSnapshot) {
     text: noteMaterial({ ...snapshot, current_version: { ...version, ir: { ...version.ir, sources: [source] } } }),
   }));
 }
-export async function prepareNote(client: WorkspaceClient, current: WorkspaceSnapshot | null, request: NoteRequest, hooks: NoteHooks) {
+export async function prepareNote(client: WorkspaceClient, current: WorkspaceSnapshot | null, request: NoteRequest, hooks: NoteHooks, manual = false) {
   const { sources, files = [] } = request;
   const nativePaths = request.paths;
   const hasFiles = !!(nativePaths.length || files.length);
@@ -161,9 +161,13 @@ export async function prepareNote(client: WorkspaceClient, current: WorkspaceSna
   if (sources.some(source => !source.text.trim())) throw new Error("选中的资料没有可读内容。");
   const text = selected || (!hasFiles ? instruction : "");
   if (new TextEncoder().encode(text).length > noteTextLimit) throw new Error("资料超过 128 KiB，请减少本次选择。");
-  hooks.progress({ message: "正在连接 ChatGPT 网页图像", connecting: true });
-  const service = await serviceFor(client);
-  await checkWebImages(service);
+  if (nativePaths.length && files.length) throw new Error("请在同一窗口重新选择本次文件，避免遗漏不同来源的附件。");
+  let service: AutomationService | undefined;
+  if (!manual) {
+    hooks.progress({ message: "正在连接 ChatGPT 网页图像", connecting: true });
+    service = await serviceFor(client);
+    await checkWebImages(service);
+  }
   checkStopped(hooks);
   hooks.progress({ message: "正在整理资料" });
   let snapshot = current ?? await newNotebook(client);
@@ -197,7 +201,13 @@ export async function prepareNote(client: WorkspaceClient, current: WorkspaceSna
   inputs.push(...sources);
   const material = inputs.map((doc, index) =>
     `【资料 ${index + 1}】${filename(doc.name).replace(/[\r\n]/g, " ")}\n${doc.text.trim()}`).join("\n\n");
-  return { target: { project, task: taskId, version }, title, material, service, snapshot };
+  // Retain importer boundaries separately. A PDF may itself contain lines
+  // such as 【资料 2】 and cannot add a document by doing so.
+  const documentsForPlan = inputs.map(doc => ({
+    title: filename(doc.name).replace(/[\r\n]/g, " ").replace(/\.(?:pdf|md|markdown|tex|latex)$/i, ""),
+    body: doc.text.trim(),
+  }));
+  return { target: { project, task: taskId, version }, title, material, documentsForPlan, service, snapshot };
 }
 
 export async function submitNoteSheet(client: WorkspaceClient, target: NoteTarget, prompt: string, hooks: NoteHooks, readyService?: AutomationService) {

@@ -169,7 +169,7 @@ export async function importAutomationImage(service: AutomationService, run: Aut
   if (!stored) {
     const artifact = await service.artifact(run.run_id);
     if (artifact.sha256 !== run.sha256) throw new Error("生成任务与图片哈希不一致，已停止导入。");
-    snapshot = await client.call("import_generated_image", { taskId: run.task_id, baseVersionId: run.base_version_id, runId: run.run_id, promptSha256: run.prompt_sha256, bytes: Array.from(artifact.bytes), expectedSha256: run.sha256, mimeType: run.mime_type });
+    snapshot = await client.call("import_generated_image", { taskId: run.task_id, baseVersionId: run.base_version_id, runId: run.run_id, promptSha256: run.prompt_sha256, bytes: artifact.bytes, expectedSha256: run.sha256, mimeType: run.mime_type });
     stored = snapshot.project.generated_images?.find(image => image.run_id === run.run_id);
   }
   if (!stored || stored.sha256 !== run.sha256 || stored.task_id !== run.task_id || stored.base_version_id !== run.base_version_id || stored.prompt_sha256 !== run.prompt_sha256) throw new Error("项目没有返回匹配的已保存图片，未确认导入。");
