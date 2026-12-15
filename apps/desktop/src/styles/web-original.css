@@ -1,0 +1,74 @@
+.note-starters:has(.web-start) { flex-direction: column; gap: 4px; }
+.note-starters button.web-start {
+  padding-inline: 10px; border: 0; color: var(--note-purple); text-underline-offset: 4px;
+}
+.note-starters button.web-start:hover:not(:disabled) {
+  background: transparent; text-decoration: underline; transform: none;
+}
+
+.web-step {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.web-step details { min-width: 0; }
+.web-step summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+.web-step textarea {
+  box-sizing: border-box;
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  resize: vertical;
+  width: 100%;
+  color: var(--text);
+  padding: 12px;
+  background: var(--note-hover);
+  font: inherit;
+  line-height: 1.8;
+}
+.web-step-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.web-step button { min-height: 38px; }
+.web-step button:disabled { opacity: .55; }
+.web-step p { font-size: 13px; margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.web-step p[role="alert"] { color: var(--text); }
+.web-step-preview {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  grid-template-columns: 108px minmax(0, 1fr) auto;
+  background: var(--note-hover);
+  border-radius: 16px;
+  padding: 12px;
+}
+.web-step-preview img {
+  grid-row: 1 / span 2; height: 132px; width: 100%;
+  border-radius: 8px; background: var(--surface-solid); object-fit: contain;
+}
+.web-step-preview strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.web-step-preview small { display: block; color: var(--muted); margin-bottom: 4px; }
+.web-step button.web-remove {
+  width: 36px; padding: 0; border: 0; justify-self: end; align-self: start;
+}
+.web-step button.web-retain {
+  grid-column: 2 / -1;
+  color: white;
+  background: #b43b77;
+  border: 0;
+  justify-self: start;
+}
+.web-step button.web-retain:hover:not(:disabled) { background: #9a2c66; }
+@media (max-width: 620px) {
+  .study-current:has(.web-step) { grid-template-columns: minmax(0, 1fr); }
+  .web-step-preview { grid-template-columns: minmax(0, 1fr) auto; }
+  .web-step-preview img { grid-row: initial; grid-column: 1 / -1; height: 168px; }
+  .web-step button.web-retain { grid-column: 1 / -1; justify-self: stretch; }
+  .web-step button { min-height: 42px; }
+}

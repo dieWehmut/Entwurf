@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Run } from "../App";
 import { prepareNote, recoverNote, submitNoteSheet, type NoteHooks, type NoteRequest, type NoteTarget, type Progress, type Ticket } from "../lib/note-generation";
 import { planStudyEdition, runStudyQueue, type StudyFormat, type StudySheet } from "../lib/study-edition";
 import { errorMessage, type WorkspaceClient, type WorkspaceSnapshot } from "../lib/workspace";
+import { retainWebOriginal, sameStudyTarget } from "../lib/web-original";
 
 export type StudyPage = StudySheet & { run?: string };
 export interface Edition {
@@ -10,6 +11,7 @@ export interface Edition {
   title: string;
   format: StudyFormat;
   sheets: StudyPage[];
+  manual?: boolean;
 }
 interface Session { edition: Edition | null; ticket: Ticket | null }
 interface Options {
@@ -26,62 +28,128 @@ const empty: Session = { edition: null, ticket: null };
 function isTarget(value: NoteTarget) {
   return value && [value.project, value.task, value.version].every(id => typeof id === "string" && !!id);
 }
-function readSession(): Session {
+function targetSlot(target: NoteTarget) {
+  return key + ":" + JSON.stringify([target.project, target.task, target.version]);
+}
+function slotFor(snapshot: WorkspaceSnapshot | null) {
+  if (!snapshot?.current_version?.id || !snapshot.selected_task_id) return "";
+  return targetSlot({ project: snapshot.project.id, task: snapshot.selected_task_id, version: snapshot.current_version.id });
+}
+
+function parseSession(slot: string, source: string): Session {
   try {
-    const stored = JSON.parse(sessionStorage.getItem(key) ?? "null") as Session | null;
-    const ticket = stored?.ticket ?? JSON.parse(sessionStorage.getItem(oldKey) ?? "null") as Ticket | null;
-    if (ticket && (!isTarget(ticket) || !ticket.run || typeof ticket.run !== "string")) return empty;
+    const saved = sessionStorage.getItem(source);
+    if (!saved) return empty;
+    const value = JSON.parse(saved);
+    const stored = (source === oldKey ? { ticket: value, edition: null } : value) as Session | null;
+    const ticket = stored?.ticket ?? null;
+    if (ticket && (!isTarget(ticket) || targetSlot(ticket) !== slot || !ticket.run || typeof ticket.run !== "string" ||
+        (ticket.sheetId !== undefined && typeof ticket.sheetId !== "string"))) return empty;
     const edition = stored?.edition ?? null;
     if (edition) {
       const { target, sheets, title, format } = edition;
-      if (!isTarget(target) || !Array.isArray(sheets) || !sheets.length || sheets.length > 16 ||
+      if (!isTarget(target) || targetSlot(target) !== slot || !Array.isArray(sheets) || !sheets.length || sheets.length > 16 ||
           typeof title !== "string" || !["note", "mind-map", "handout", "review"].includes(format) ||
+          (edition.manual !== undefined && typeof edition.manual !== "boolean") ||
           sheets.some(page => !page || typeof page.title !== "string" || typeof page.prompt !== "string" ||
-            typeof page.id !== "string" || (page.run && typeof page.run !== "string"))) return empty;
-      if (ticket && (ticket.project !== target.project || ticket.task !== target.task || ticket.version !== target.version)) return empty;
+            !page.id || typeof page.id !== "string" || (page.run !== undefined && (!page.run || typeof page.run !== "string"))) ||
+          new Set(sheets.map(p => p.id)).size !== sheets.length || (ticket && edition.manual) ||
+          (ticket?.sheetId && ticket.sheetId !== sheets.find(p => !p.run)?.id)) return empty;
     }
+    if (!ticket && !edition) return empty;
     return { edition, ticket };
   } catch { return empty; }
 }
-function persist(session: Session) {
-  // Only an unfinished edition needs its unsubmitted page prompts. Keep them
-  // in this tab for explicit continuation, discard each immediately on import.
-  try {
-    if (session.ticket || session.edition?.sheets.some(page => !page.run)) {
-      sessionStorage.setItem(key, JSON.stringify(session));
-    } else sessionStorage.removeItem(key);
-    sessionStorage.removeItem(oldKey);
-  } catch {
-    // A long handout can exceed the tab quota. Keep at least the original ID
-    // so reconnecting after a lost reply never requires another submission.
-    try {
-      sessionStorage.removeItem(key);
-      if (session.ticket) sessionStorage.setItem(oldKey, JSON.stringify(session.ticket));
-      else sessionStorage.removeItem(oldKey);
-    } catch { /* In-memory recovery remains available. */ }
+
+function readSession(slot: string): Session {
+  if (!slot) return empty;
+  for (const source of [slot, key, oldKey]) {
+    const saved = parseSession(slot, source);
+    if (saved !== empty) return saved;
   }
+  return empty;
+}
+
+function persist(session: Session, previous?: NoteTarget) {
+  const target = session.ticket ?? session.edition?.target ?? previous;
+  if (!target) return;
+  const slot = targetSlot(target);
+  try {
+    // A failed or interrupted sheet belongs to exactly one project, task
+    // and revision. Browsing a different task never replaces its prompt.
+    const pending = session.ticket || session.edition?.sheets.some(page => !page.run);
+    if (!pending) {
+      sessionStorage.removeItem(slot);
+    } else {
+      try {
+        sessionStorage.setItem(slot, JSON.stringify(session));
+      } catch {
+        // A large book may exceed the tab quota. Preserve the active run
+        // and the page map. Never regenerate missing prompts implicitly.
+        const edition = session.edition;
+        const compact = edition && { ...edition, sheets: edition.sheets.map(s => ({ ...s, prompt: "" })) };
+        // setItem is atomic. Keep the previous ticket when the compact
+        // replacement also cannot fit.
+        sessionStorage.setItem(slot, JSON.stringify({ ticket: session.ticket, edition: compact }));
+      }
+    }
+    for (const legacy of [key, oldKey]) {
+      const saved = sessionStorage.getItem(legacy);
+      if (!saved) continue;
+      const value = JSON.parse(saved);
+      const src = value?.ticket ?? value?.edition?.target ?? value;
+      if (src && isTarget(src) && targetSlot(src) === slot) sessionStorage.removeItem(legacy);
+    }
+  } catch { /* The in-memory session stays available when storage is disabled. */ }
 }
 
 export function useStudyEdition({ client, snapshot, onSnapshot, run, locked }: Options) {
-  const [session, setSession] = useState(readSession);
+  const slot = slotFor(snapshot);
+  const [session, setSession] = useState(() => readSession(slot));
   const [progress, setProgress] = useState<Progress | null>(null);
   const [issue, setIssue] = useState("");
   const [setup, setSetup] = useState(false);
   const inFlight = useRef(false);
-  const project = snapshot?.project.id;
-  const active = session.ticket?.project === project ? session.ticket : null;
-  const edition = session.edition?.target.project === project ? session.edition : null;
-  function save(value: Session) { persist(value); setSession(value); }
+  const active = session.ticket && targetSlot(session.ticket) === slot ? session.ticket : null;
+  const edition = session.edition && targetSlot(session.edition.target) === slot ? session.edition : null;
+  useEffect(() => {
+    if (!locked && !inFlight.current) setSession(previous => {
+      const target = previous.ticket ?? previous.edition?.target;
+      return target && targetSlot(target) === slot ? previous : readSession(slot);
+    });
+  }, [slot, locked]);
+
+  function save(value: Session) { persist(value, active ?? edition?.target); setSession(value); }
   function reset() {
     if (inFlight.current) return;
     save(empty); setIssue(""); setSetup(false);
   }
 
-  async function execute(request?: StudyRequest) {
-    if (locked || inFlight.current || (active && request)) return;
+  async function importPage(page: StudyPage, file: File) {
+    if (locked || inFlight.current || active || !edition?.manual || !sameStudyTarget(snapshot, edition.target)) return;
+    const pending = edition.sheets.find(sheet => !sheet.run);
+    if (!pending || page !== pending) return;
     inFlight.current = true;
     try {
-      await run("生成图片", async () => {
+      await run("保存网页原图", async () => {
+        setIssue(""); setSetup(false);
+        setProgress({message: "正在核对并保存本页原图"});
+        try {
+          const result = await retainWebOriginal(client, edition.target, page, file);
+          onSnapshot(result.snapshot);
+          save({ ticket: null, edition: { ...edition, sheets: edition.sheets.map(s =>
+            s.id === page.id ? { ...s, prompt: "", run: result.run } : s) } });
+        } catch (e) { setIssue(errorMessage(e)); }
+        finally { setProgress(null); }
+      });
+    } finally { inFlight.current = false; }
+  }
+
+  async function execute(request?: StudyRequest, manual = false) {
+    if (locked || inFlight.current || (active && request) || (edition?.manual && !request)) return;
+    inFlight.current = true;
+    try {
+      await run(manual ? "准备网页出图要求" : "生成图片", async () => {
         setIssue(""); setSetup(false);
         const controller = new AbortController();
         let connecting = false;
@@ -92,7 +160,7 @@ export function useStudyEdition({ client, snapshot, onSnapshot, run, locked }: O
           signal: controller.signal,
           checkpoint: value => { workspace = value; onSnapshot(value); },
           pending: value => {
-            ticket = value;
+            ticket = value && { ...value, sheetId: current?.sheets.find(page => !page.run)?.id };
             // Clear the stored ticket atomically with its new page result.
             if (ticket) save({ edition: current, ticket });
           },
@@ -126,24 +194,25 @@ export function useStudyEdition({ client, snapshot, onSnapshot, run, locked }: O
             // action is required to start any remaining pages after recovery.
             hooks.progress({ message: "正在确认上次生成的进度" });
             const result = await recoverNote(client, active, hooks);
-            complete(result, current?.sheets.find(page => !page.run));
+            complete(result, current?.sheets.find(page => !page.run && (!active.sheetId || page.id === active.sheetId)));
             return;
           }
           if (request) {
-            const prepared = await prepareNote(client, snapshot, request, hooks);
+            const prepared = await prepareNote(client, snapshot, request, hooks, manual);
             const { instruction, custom, styleId, count, format } = request;
-            const sheets = planStudyEdition({ format, instruction, styleId, custom, count, material: prepared.material });
+            const sheets = planStudyEdition({ format, instruction, styleId, custom, count, material: prepared.material, documents: prepared.documentsForPlan });
             if (sheets.length !== count || new Set(sheets.map(page => page.id)).size !== sheets.length) {
               throw new Error("页数与生成计划不一致，请重新选择。");
             }
-            current = { title: prepared.title, format, target: prepared.target, sheets };
+            current = { title: prepared.title, format, target: prepared.target, sheets, manual };
             workspace = prepared.snapshot;
             save({ edition: current, ticket: null });
           }
-          if (!current) return;
+          if (!current || manual || current.manual) return;
           const target = current.target;
           await runStudyQueue(current.sheets.filter(page => !page.run), async sheet => {
             if (controller.signal.aborted) throw new Error("已停止后续生成。");
+            if (!sheet.prompt.trim()) throw new Error("浏览器空间不足，未能恢复本页要求。请先保存已有原图，再用剩余资料新建笔记。");
             if (workspace?.project.id !== target.project || workspace.selected_task_id !== target.task ||
                 workspace.current_version?.id !== target.version) {
               throw new Error("资料版本发生变化，已停止发送。请在原任务中核对资料。");
@@ -161,5 +230,5 @@ export function useStudyEdition({ client, snapshot, onSnapshot, run, locked }: O
       });
     } finally { inFlight.current = false; }
   }
-  return { edition, active, progress, issue, setup, execute, reset, setIssue, setSetup };
+  return { edition, active, progress, issue, setup, execute, importPage, reset, setIssue, setSetup };
 }

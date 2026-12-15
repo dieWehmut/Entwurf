@@ -5,6 +5,7 @@ import { errorMessage, type WorkspaceClient, type WorkspaceSnapshot } from "../l
 import { AutomationHttpError, createAutomationService, getAutomationAccess, importAutomationImage, reviewAutomationImage, pairAutomation, type AutomationRun, type AutomationService } from "../lib/automation";
 import { checkWebImages, webImagesRequired, webImageReason } from "../lib/note-generation";
 import { download } from "../lib/web-files";
+import { manualImagePrefix } from "../lib/web-original";
 import { StudyPdfButton } from "./StudyPdfButton";
 
 const phases = { queued: "等待执行", preparing: "准备 ChatGPT", submitting: "正在提交", generating: "等待生成", downloading: "取回图片", awaiting_import: "等待保存到项目", completed: "图片已入库", paused: "观察已暂停", failed: "执行失败", cancelled: "观察已停止" };
@@ -163,8 +164,9 @@ function GeneratedImageCard({ image, client }: { image: GeneratedImage; client: 
     void client.call("generated_image_bytes", { taskId: image.task_id, imageId: image.id }).then(bytes => { if (!alive) return; objectUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: image.mime_type })); setUrl(objectUrl); }).catch(cause => { if (alive) setError(errorMessage(cause)); });
     return () => { alive = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [client, image.id, image.task_id, image.mime_type]);
-  return <article className="source-record"><h3>ChatGPT 生成图片</h3>{url && <img className="generated-image" src={url} alt={`ChatGPT 生成图片 ${image.run_id}`} />}{error && <p role="alert">{error}</p>}
-    <p>{image.width} × {image.height} · {image.mime_type} · {image.created_at}</p><p className="path-text">来源：ChatGPT · 运行：{image.run_id} · 基础版本：{image.base_version_id}</p><p className="path-text">SHA-256：{image.sha256}</p>
+  const manual = image.run_id.startsWith(manualImagePrefix);
+  return <article className="source-record"><h3>{manual ? "网页原图 · 手动导入" : "ChatGPT 生成图片"}</h3>{url && <img className="generated-image" src={url} alt={`ChatGPT 生成图片 ${image.run_id}`} />}{error && <p role="alert">{error}</p>}
+    <p>{image.width} × {image.height} · {image.mime_type} · {image.created_at}</p><p className="path-text">{manual ? "来源由用户确认 · 本地导入" : "ChatGPT · 运行"}　{image.run_id} · 基础版本：{image.base_version_id}</p><p className="path-text">SHA-256：{image.sha256}</p>
     <button className="secondary-button" onClick={() => { void client.call("generated_image_bytes", { taskId: image.task_id, imageId: image.id }).then(bytes => download(new Uint8Array(bytes), `${image.id}.${image.mime_type === "image/jpeg" ? "jpg" : image.mime_type.split("/")[1]}`, image.mime_type)).catch(cause => setError(errorMessage(cause))); }}>下载原始图片</button>
   </article>;
 }

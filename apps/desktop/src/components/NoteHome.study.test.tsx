@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { File as NodeFile } from "node:buffer";
 import { createHash, webcrypto } from "node:crypto";
 import { fixture } from "../../tests/protocol-fixture";
 import type { Run } from "../App";
@@ -27,8 +28,9 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
   const snapshot = fixture();
   const posts: Request[] = [], calls: string[] = [];
   const images: GeneratedImage[] = [];
+  const retained = new Map<string, Uint8Array>();
   let cancelled = false;
-  const client = { runtime: "native", available: true, call: vi.fn(async (name: string) => {
+  const client = { runtime: "native", available: true, call: vi.fn(async (name: string, input) => {
     calls.push(name);
     switch (name) {
       case "automation_access": return { token: "fixture", base_url: "http://127.0.0.1:48123" };
@@ -36,7 +38,16 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
       case "create_task": return { ...snapshot, current_version: null };
       case "import_note_text": return snapshot;
       case "workspace_snapshot": return { ...snapshot, project: { ...snapshot.project, generated_images: [...images] } };
-      case "generated_image_bytes": return [65];
+      case "open_chatgpt_images": return null;
+      case "import_generated_image": {
+        const id = "retained-" + retained.size;
+        retained.set(id, input.bytes);
+        images.push({ id, task_id: input.taskId, base_version_id: input.baseVersionId, run_id: input.runId,
+          prompt_sha256: input.promptSha256, sha256: input.expectedSha256, mime_type: input.mimeType, byte_len: input.bytes.length,
+          origin: "chatgpt_ui", stored_path: "image.png", width: 512, height: 768, created_at: new Date().toISOString() });
+        return { ...snapshot, project: { ...snapshot.project, generated_images: [...images] } };
+      }
+      case "generated_image_bytes": return retained.get(input.imageId) ?? [65];
       default: throw Error("Unexpected command: " + name);
     }
   }) } as unknown as WorkspaceClient;
@@ -57,7 +68,7 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
     return Response.json({ ...meta, phase: "completed" });
   }));
   function App() {
-    const [state, setState] = useState(snapshot);
+    const [state, setState] = useState(() => ({ ...snapshot, project: { ...snapshot.project, generated_images: [...images] } } as typeof snapshot));
     const [locked, setLocked] = useState(false);
     const run: Run = async (_, action) => {
       setLocked(true);
@@ -66,7 +77,7 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
     return <NoteHome client={client} snapshot={state} onSnapshot={setState} locked={locked} run={run} onTask={vi.fn()}/>;
   }
   const view = render(<App/>);
-  return { posts, calls, view, reopen: () => render(<App/>) };
+  return { posts, calls, view, retained, reopen: () => render(<App/>) };
 }
 function prepare(format: string) {
   fireEvent.click(button(format));
@@ -151,4 +162,67 @@ it("keeps inputs and offers pairing if a native or unknown provider is connected
   expect(screen.getByLabelText("笔记内容")).toHaveValue("本地验证：月相");
   expect(posts).toHaveLength(0);
   expect(calls).not.toContain("create_task");
+});
+
+it("hands off each page only on user action, checks the preview and restores the manual edition without submitting", async () => {
+  const { calls, posts, view, retained, reopen } = start();
+  prepare("课堂讲义");
+  fireEvent.change(count(), { target: { value: "2" } });
+  fireEvent.click(button("从网页逐页导入"));
+  await screen.findByRole("button", { name: "复制要求" });
+  expect(calls).not.toContain("automation_access");
+  expect(calls).not.toContain("open_chatgpt_images");
+  const field = () => screen.getByLabelText("本页出图要求") as HTMLTextAreaElement;
+  const first = field().value;
+  expect(first).toContain("只绘制第 1 页");
+  expect(first).toContain("本地验证：月相");
+  fireEvent.click(button("打开 ChatGPT 图像"));
+  expect(calls.filter(s => s === "open_chatgpt_images")).toHaveLength(1);
+  const choose = async (num: number) => {
+    const file = new NodeFile([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, num)], "page" + num + ".png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("选择本页原图"), { target: { files: [file] } });
+    const image = await screen.findByRole("img", { name: "待核对的本页原图" });
+    expect(button("确认并保存本页")).toBeDisabled();
+    Object.defineProperties(image, { naturalWidth: { value: 512 }, naturalHeight: { value: 768 } });
+    fireEvent.load(image);
+    expect(button("确认并保存本页")).toBeEnabled();
+  };
+  await choose(1);
+  expect(retained.size).toBe(0);
+  fireEvent.click(button("确认并保存本页"));
+  await screen.findByText("课堂讲义 · 已保存 1 / 2 页");
+  expect(field().value).toContain("只绘制第 2 页");
+  expect(screen.queryByRole("button", { name: "确认并保存本页" })).toBeNull();
+  view.unmount();
+  reopen();
+  expect(field().value).toContain("只绘制第 2 页");
+  await choose(1);
+  fireEvent.click(button("确认并保存本页"));
+  await screen.findByText(/这张图已用于其他页面/);
+  expect(retained.size).toBe(1);
+  await choose(2);
+  fireEvent.click(button("确认并保存本页"));
+  await screen.findByText("课堂讲义 · 共 2 页");
+  expect(retained.size).toBe(2);
+  expect(button("下载 PDF")).toBeEnabled();
+  expect(calls.filter(s => s === "create_task")).toHaveLength(1);
+  expect(calls).not.toContain("automation_access");
+  expect(posts).toHaveLength(0);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("does not overwrite an older project's pending ticket or recover it under another target", async () => {
+  const other = JSON.stringify({ ticket: { project: "other", task: "t", version: "v", run: "never-use" } });
+  const key = "entwurf.study-session.v1";
+  sessionStorage.setItem(key, other);
+  const { calls } = start();
+  prepare("思维导图");
+  fireEvent.click(button("从网页逐页导入"));
+  await screen.findByRole("button", { name: "复制要求" });
+  expect(sessionStorage.getItem(key)).toBe(other);
+  expect(sessionStorage.length).toBe(2);
+  expect(calls).not.toContain("automation_access");
+  fireEvent.click(button("新笔记"));
+  expect(sessionStorage.getItem(key)).toBe(other);
+  expect(sessionStorage.length).toBe(1);
 });

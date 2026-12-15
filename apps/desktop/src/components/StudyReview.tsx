@@ -3,7 +3,8 @@ import { Check, ChevronLeft, ChevronRight, LoaderCircle, Plus, RotateCw, Square 
 import type { WorkspaceClient, WorkspaceSnapshot } from "../lib/workspace";
 import type { Progress } from "../lib/note-generation";
 import type { StudyFormat } from "../lib/study-edition";
-import type { Edition } from "./useStudyEdition";
+import { WebOriginalStep } from "./WebOriginalStep";
+import type { Edition, StudyPage } from "./useStudyEdition";
 import { NoteImage } from "./NoteImage";
 import { StudyPdfButton } from "./StudyPdfButton";
 import "../styles/study-review.css";
@@ -21,10 +22,11 @@ interface Props {
   failed: boolean;
   onContinue: () => void;
   onNew: () => void;
+  onImport: (page: StudyPage, file: File) => Promise<void>;
   onStop: () => void;
 }
 
-export function StudyReview({ client, snapshot, edition, progress, locked, recovering, failed, onNew, onContinue, onStop }: Props) {
+export function StudyReview({ client, snapshot, edition, progress, locked, recovering, failed, onNew, onImport, onContinue, onStop }: Props) {
   const [chosen, setChosen] = useState<number | null>(null);
   const { target, sheets, title, format } = edition;
   const pages = sheets.flatMap((page, index) => {
@@ -52,9 +54,14 @@ export function StudyReview({ client, snapshot, edition, progress, locked, recov
     {current && <div className="study-current">
       <div role="status" aria-live="polite">
         <strong>{total > 1 && `第 ${next + 1} 页 · `}{current.title}</strong>
-          <span>{progress && <LoaderCircle size={15}/>}{progress?.message ?? (recovering ? "本页结果尚未确认，继续查看不会重复发送。" : "已暂停，可从这一页继续。")}</span>
+          <span>{progress && <LoaderCircle size={15}/>}{progress?.message ?? (edition.manual
+            ? "在 ChatGPT 网页生成并下载原图。这里只整理文字，不会自动发送。"
+            : recovering ? "本页结果尚未确认，继续查看不会重复发送。" : "已暂停，可从这一页继续。")}</span>
       </div>
-      {progress
+      {edition.manual
+        ? <WebOriginalStep key={JSON.stringify([target.project, target.task, target.version, current.id])}
+            client={client} page={current} locked={locked || !!progress} onImport={onImport}/>
+        : progress
         ? <button type="button" disabled={!progress.stop} onClick={onStop}><Square size={12} fill="currentColor"/>停止生成</button>
         : <button type="button" disabled={locked} onClick={onContinue}><RotateCw size={15}/>{recovering ? "继续查看进度" : label}</button>}
       {total > 1 && <progress aria-label="已保存页数" value={pages.length} max={total}/>}

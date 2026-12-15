@@ -47,7 +47,7 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
   const [picker, setPicker] = useState(false);
   const [format, setFormat] = useState<StudyFormat>("note");
   const [customCount, setCustomCount] = useState<number | null>(null);
-  const { edition, active, progress, issue, setup, execute, reset, setIssue, setSetup } =
+  const { edition, active, progress, issue, setup, execute, importPage, reset, setIssue, setSetup } =
     useStudyEdition({ client, snapshot, onSnapshot, run, locked });
   const text = useRef<HTMLTextAreaElement>(null);
   const more = useRef<HTMLDivElement>(null);
@@ -69,7 +69,7 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
   }, [instruction]);
   useEffect(() => {
     if (priorProject.current && priorProject.current !== snapshot?.project.id) {
-      setSelected([]); setIssue(""); setInstruction(""); setPaths([]); setFiles([]); setCustomCount(null);
+      setSelected([]); setIssue(""); setInstruction(""); setPaths([]); setFiles([]); setCustomCount(null); setCustom(""); setPicker(false); setMenu(false);
     }
     priorProject.current = snapshot?.project.id;
   }, [snapshot?.project.id]);
@@ -97,16 +97,16 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
       if (chosen.length) setPaths(previous => [...new Set([...previous, ...chosen])]);
     });
   }
-  function submit() {
+  function submit(manual = false) {
     if (locked || progress || (!active && !ready)) return;
     if (!active && selected.length !== sources.length) {
       setIssue("资料库已更新，请重新选择本次资料。"); setPicker(true); return;
     }
     setMenu(false);
-    void execute(active ? undefined : { instruction, sources, paths, files, styleId, custom, format, count });
+    void execute(active ? undefined : { instruction, sources, paths, files, styleId, custom, format, count }, manual);
   }
   function newNote() {
-    reset(); setPaths([]); setFiles([]); setSelected([]); setInstruction(""); setCustomCount(null);
+    reset(); setPaths([]); setFiles([]); setSelected([]); setInstruction(""); setCustomCount(null); setCustom("");
     requestAnimationFrame(() => text.current?.focus());
   }
   function stop() {
@@ -127,7 +127,7 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
   }
   return <section className={`note-home${edition ? " has-result" : ""}`} aria-labelledby="home-heading">
     {edition && snapshot ? <StudyReview client={client} snapshot={snapshot} edition={edition} progress={progress} locked={locked}
-      recovering={!!active} failed={!!issue} onNew={newNote} onContinue={() => { void execute(); }} onStop={stop}/>
+      recovering={!!active} failed={!!issue} onNew={newNote} onImport={importPage} onContinue={() => { void execute(); }} onStop={stop}/>
       : <>
     <header className="note-intro">
       <svg viewBox="0 0 96 68" width="96" height="68" fill="none" aria-hidden="true">
@@ -201,8 +201,10 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
       </div>
     </form>
     {!progress && !active && <div className="note-starters">
-      {ready ? <p>{attachments > 0 && `已选 ${attachments} 份资料 · `}{book ? `逐页生成 ${count} 张原图，合并为 PDF` : "生成一张原图"}
+      {ready ? <><p>{attachments > 0 && `已选 ${attachments} 份资料 · `}{book ? `逐页生成 ${count} 张原图，合并为 PDF` : "生成一张原图"}
             <br/>发送至 ChatGPT 网页图像的内容包括主题、风格{attachments > 0 && "、所选资料名和提取的文字"}</p>
+          <button type="button" className="web-start" disabled={disabled} onClick={() => submit(true)}
+            title="复制本页要求到常用浏览器，生成后再导入下载的原图">从网页逐页导入</button></>
         : examples.map(({ icon: Icon, label, prompt }) =>
           <button type="button" key={label} title={prompt} disabled={disabled} onClick={() => {
             setInstruction(prompt); text.current?.focus();
@@ -210,7 +212,7 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
     </div>}
     {progress && <div className="note-progress" role="status"><LoaderCircle size={16}/>{progress.message}…</div>}
     {active && !progress && <div className="note-recovery"><ImagePlus size={16}/>上次生成尚未确认
-      <button type="button" disabled={locked} onClick={submit}>继续查看</button>
+      <button type="button" disabled={locked} onClick={() => submit()}>继续查看</button>
       <button type="button" disabled={locked} onClick={onTask}>查看任务</button></div>}
       </>}
     {issue && <div className="note-error" role="alert"><span>{issue}</span>
