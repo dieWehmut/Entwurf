@@ -1,4 +1,7 @@
-use entwurf_core::ingest::{ingest_path, IngestOptions};
+use entwurf_core::{
+    ingest::{ingest_path, ingest_paths, Diagnostic, DiagnosticLevel, IngestOptions},
+    workspace::Workspace,
+};
 use std::fmt::Write;
 
 // Public, synthetic PDF. The visible crop is entirely outside a zero-origin
@@ -62,4 +65,76 @@ fn shifted_crop_uses_visible_coordinates_at_every_rotation() {
         .notes
         .iter()
         .all(|note| !note.contains("HIDDEN")));
+}
+
+fn local_ocr() -> IngestOptions {
+    IngestOptions {
+        binary_dir: std::env::var_os("ENTWURF_TEST_OCR_DIR").map(Into::into),
+        ..IngestOptions::standard()
+    }
+}
+
+fn empty_page_notes(notes: &[String]) -> Vec<Diagnostic> {
+    notes
+        .iter()
+        .filter_map(|note| note.strip_prefix("ingestion_diagnostic:"))
+        .map(|json| serde_json::from_str::<Diagnostic>(json).unwrap())
+        .filter(|d| d.code == "pdf_page_text_empty")
+        .collect()
+}
+
+#[test]
+#[ignore = "requires pinned PDFium and Tesseract chi_sim+eng"]
+fn empty_visible_pages_keep_one_based_ranges_and_never_import_hidden_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("blank-regions.pdf");
+    let pages = [(0, ""), (90, ""), (180, "VISIBLE"), (270, ""), (0, "LAST")];
+    std::fs::write(&pdf, cropped_pdf(&pages)).unwrap();
+    let report = ingest_paths(&[pdf], &local_ocr()).unwrap();
+    assert_eq!(report.diagnostics.len(), 1, "{:?}", report.diagnostics);
+    let ir = report.into_ir("p", "t", "Lesson");
+    let notes = empty_page_notes(&ir.sources[0].notes);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].level, DiagnosticLevel::Info);
+    assert_eq!(
+        notes[0].message,
+        "第 1-2、4 页未提取到文字，可能是图示或空白页，请对照原页确认。"
+    );
+    assert!(ir.unverified.is_empty());
+    assert_eq!(ir.nodes.len(), 2);
+    assert_eq!(ir.nodes[0].anchors[0].page, Some(3));
+    assert_eq!(ir.nodes[1].anchors[0].page, Some(5));
+    assert!(ir.sources[0]
+        .notes
+        .iter()
+        .all(|note| !note.contains("HIDDEN")));
+}
+
+#[test]
+#[ignore = "requires pinned PDFium and Tesseract chi_sim+eng"]
+fn empty_page_note_stays_with_its_pdf_after_a_multi_file_import_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.pdf");
+    let second = dir.path().join("second.pdf");
+    std::fs::write(&first, cropped_pdf(&[(0, "FIRST")])).unwrap();
+    std::fs::write(&second, cropped_pdf(&[(90, "SECOND"), (180, "")])).unwrap();
+    let root = dir.path().join("project");
+    let mut ws = Workspace::create(&root, "Lesson").unwrap();
+    let task = ws
+        .create_task("Import", None)
+        .unwrap()
+        .selected_task_id
+        .unwrap();
+    ws.import_sources(&task, &[first, second], &local_ocr())
+        .unwrap();
+    drop(ws);
+    let ws = Workspace::open(root).unwrap();
+    let ir = ws.project().current_ir(&task).unwrap();
+    assert_eq!(ir.sources.len(), 2);
+    assert!(empty_page_notes(&ir.sources[0].notes).is_empty());
+    let notes = empty_page_notes(&ir.sources[1].notes);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].level, DiagnosticLevel::Info);
+    assert!(notes[0].message.starts_with("第 2 页"));
+    assert!(ir.unverified.is_empty());
 }

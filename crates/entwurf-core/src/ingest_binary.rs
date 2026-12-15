@@ -67,6 +67,7 @@ pub(super) fn pdf(
         }
     };
     let mut nodes = vec![];
+    let mut empty_pages = Vec::new();
     // The dependency iterator converts page-load errors into end-of-iteration.
     // Indexed access preserves later readable pages and reports every failed page.
     for index in 0..document.pages().len() {
@@ -138,6 +139,9 @@ pub(super) fn pdf(
                 .save_with_format(temp.path(), ::image::ImageFormat::Png)
                 .map_err(|e| EntwurfError::InvalidInput(e.to_string()))?;
             if let Some(text) = ocr(temp.path(), options, ds) {
+                if text.trim().is_empty() {
+                    empty_pages.push(number);
+                }
                 nodes.extend(transcript(
                     source,
                     &text,
@@ -148,6 +152,21 @@ pub(super) fn pdf(
                 ));
             }
         }
+    }
+    if !empty_pages.is_empty() {
+        let ranges = empty_pages
+            .chunk_by(|a, b| *a + 1 == *b)
+            .map(|run| match run {
+                [first, .., last] => format!("{first}-{last}"),
+                _ => run[0].to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("、");
+        ds.push(Diagnostic {
+            level: DiagnosticLevel::Info,
+            code: "pdf_page_text_empty".into(),
+            message: format!("第 {ranges} 页未提取到文字，可能是图示或空白页，请对照原页确认。"),
+        });
     }
     Ok(nodes)
 }
