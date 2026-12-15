@@ -57,7 +57,7 @@ export function StudyReview({ client, snapshot, edition, progress, locked, recov
         <small>{studyLabels[format]} · {complete ? `共 ${total} 页` : `已保存 ${pages.length} / ${total} 页`}</small>
         <h1 id="home-heading" title={title}>{title}</h1>
       </div>
-      <button type="button" disabled={locked || !!progress || recovering} onClick={onNew}><Plus size={16}/>新笔记</button>
+      <button type="button" disabled={locked || !!progress} onClick={onNew}><Plus size={16}/>{recovering ? "暂存并新建" : "新笔记"}</button>
     </header>
     {current && planned && <section className="lesson-ready" aria-label="核对出图内容">
       {edition.referenceHash && <div className="lesson-sample">

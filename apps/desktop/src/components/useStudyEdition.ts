@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Run } from "../App";
 import { prepareNote, recoverNote, submitNoteSheet, type NoteHooks, type NoteRequest, type NoteTarget, type Progress, type Ticket } from "../lib/note-generation";
 import { planStudyEdition, runStudyQueue, type StudyFormat, type StudySheet } from "../lib/study-edition";
@@ -24,6 +24,7 @@ interface Options {
   client: WorkspaceClient;
   snapshot: WorkspaceSnapshot | null;
   onSnapshot: (value: WorkspaceSnapshot) => void;
+  onLeave: () => void;
   run: Run;
   locked: boolean;
 }
@@ -121,7 +122,12 @@ function persist(session: Session, previous?: NoteTarget) {
   } catch { /* The in-memory session stays available when storage is disabled. */ }
 }
 
-export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, run, locked }: Options) {
+function sameSelection(a: WorkspaceSnapshot | null, b: WorkspaceSnapshot | null) {
+  return a?.project.id === b?.project.id && a?.selected_task_id === b?.selected_task_id &&
+    a?.current_version?.id === b?.current_version?.id;
+}
+
+export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, onLeave, run, locked }: Options) {
   const slot = slotFor(snapshot);
   const [session, setSession] = useState(() => readSession(slot));
   const [parkedSlot, setParkedSlot] = useState(startBlank ? slot : "");
@@ -129,10 +135,24 @@ export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, run,
   const [issue, setIssue] = useState("");
   const [setup, setSetup] = useState(false);
   const inFlight = useRef(false);
-  const active = session.ticket && targetSlot(session.ticket) === slot ? session.ticket : null;
+  const selection = useRef<{ snapshot: WorkspaceSnapshot | null; controller?: AbortController }>({ snapshot });
+  const attached = session.ticket && targetSlot(session.ticket) === slot ? session.ticket : null;
   const match = session.edition && targetSlot(session.edition.target) === slot ? session.edition : null;
-  const parked = !active && parkedSlot === slot && match?.sheets.some(s => !s.run) ? match : null;
+  const parked = parkedSlot === slot && (attached || match?.sheets.some(s => !s.run)) ? {
+    title: match?.title || "上次生成", ticket: attached, page: (match?.sheets.findIndex(s => !s.run) ?? 0) + 1,
+  } : null;
+  const active = parked ? null : attached;
   const edition = parked ? null : match;
+
+  useLayoutEffect(() => {
+    // Internal checkpoints update the expected selection before React renders.
+    // Any other task or revision change invalidates the current page queue.
+    if (!sameSelection(selection.current.snapshot, snapshot)) {
+      selection.current.controller?.abort();
+      selection.current = { snapshot };
+      setIssue(""); setSetup(false); onLeave();
+    }
+  }, [snapshot, onLeave]);
   useEffect(() => { if (parkedSlot && parkedSlot !== slot) setParkedSlot(""); }, [parkedSlot, slot]);
   useEffect(() => {
     if (!locked && !inFlight.current) setSession(previous => {
@@ -143,8 +163,8 @@ export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, run,
 
   function save(value: Session) { persist(value, active ?? edition?.target); setSession(value); }
   function reset() {
-    if (inFlight.current || active) return;
-    if (edition?.sheets.some(s => !s.run)) setParkedSlot(slot);
+    if (inFlight.current) return;
+    if (active || edition?.sheets.some(s => !s.run)) setParkedSlot(slot);
     else save(empty);
     setIssue(""); setSetup(false);
   }
@@ -159,16 +179,20 @@ export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, run,
     const pending = edition.sheets.find(sheet => !sheet.run);
     if (!pending || page !== pending) return;
     inFlight.current = true;
+    const owner = selection.current;
     try {
       await run("保存网页原图", async () => {
         setIssue(""); setSetup(false);
         setProgress({message: "正在核对并保存本页原图"});
         try {
           const result = await retainWebOriginal(client, edition.target, page, file, edition.referenceHash);
+          const next = { ticket: null, edition: { ...edition, sheets: edition.sheets.map(s =>
+            s.id === page.id ? { ...s, prompt: "", run: result.run } : s) } };
+          if (selection.current !== owner) { persist(next); return; }
+          owner.snapshot = result.snapshot;
           onSnapshot(result.snapshot);
-          save({ ticket: null, edition: { ...edition, sheets: edition.sheets.map(s =>
-            s.id === page.id ? { ...s, prompt: "", run: result.run } : s) } });
-        } catch (e) { setIssue(errorMessage(e)); }
+          save(next);
+        } catch (e) { if (selection.current === owner) setIssue(errorMessage(e)); }
         finally { setProgress(null); }
       });
     } finally { inFlight.current = false; }
@@ -177,21 +201,30 @@ export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, run,
   async function execute(request?: StudyRequest, manual = false, reference?: StyleReference, onePage = false) {
     if (locked || inFlight.current || (active && request) || (edition?.manual && !request)) return;
     inFlight.current = true;
+    const owner = selection.current;
     try {
       await run(manual ? "准备网页出图要求" : "生成图片", async () => {
         setIssue(""); setSetup(false);
         const controller = new AbortController();
+        owner.controller = controller;
         let connecting = false;
         let current = edition;
         let ticket = active;
-        let workspace = snapshot;
+        function saveProgress(value: Session) {
+          if (selection.current === owner) save(value);
+          else if (value.ticket || value.edition) persist(value);
+        }
         const hooks: NoteHooks = {
           signal: controller.signal,
-          checkpoint: value => { workspace = value; onSnapshot(value); },
+          checkpoint: value => {
+            if (selection.current !== owner) return;
+            owner.snapshot = value;
+            onSnapshot(value);
+          },
           pending: value => {
             ticket = value && { ...value, sheetId: current?.sheets.find(page => !page.run)?.id };
             // Clear the stored ticket atomically with its new page result.
-            if (ticket) save({ edition: current, ticket });
+            if (ticket) saveProgress({ edition: current, ticket });
           },
           progress: value => {
             connecting = !!value.connecting;
@@ -215,7 +248,7 @@ export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, run,
               sheets: [{ id: active.run, prompt: "", title, run: result.run }] };
           }
           ticket = null;
-          save({ edition: current, ticket });
+          saveProgress({ edition: current, ticket });
         }
         try {
           if (active) {
@@ -240,8 +273,8 @@ export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, run,
             }
             current = { title: prepared.title, format, target: prepared.target, sheets, manual,
               ...(reference && { referenceHash: reference.sha256 }), notices: prepared.notices };
-            workspace = prepared.snapshot;
-            save({ edition: current, ticket: null });
+            if (selection.current !== owner) return;
+            saveProgress({ edition: current, ticket: null });
             // Stop before any external submission so a missing page or a
             // reference attachment can be reviewed in this edition first.
             if (reference || prepared.notices.length) return;
@@ -255,8 +288,7 @@ export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, run,
           await runStudyQueue(onePage ? remaining.slice(0, 1) : remaining, async sheet => {
             if (controller.signal.aborted) throw new Error("已停止后续生成。");
             if (!sheet.prompt.trim()) throw new Error("浏览器空间不足，未能恢复本页要求。请先保存已有原图，再用剩余资料新建笔记。");
-            if (workspace?.project.id !== target.project || workspace.selected_task_id !== target.task ||
-                workspace.current_version?.id !== target.version) {
+            if (selection.current !== owner || !sameStudyTarget(owner.snapshot, target)) {
               throw new Error("资料版本发生变化，已停止发送。请在原任务中核对资料。");
             }
             hooks.progress({ message: "正在确认本页连接", connecting: true });
@@ -267,12 +299,13 @@ export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, run,
         } catch (cause) {
           // A new draft may fail before it has a task. Do not erase the
           // other book still parked in the original slot.
-          if (!parked || current || ticket) save({ edition: current, ticket });
+          if (!parked || current || ticket) saveProgress({ edition: current, ticket });
+          if (selection.current !== owner) return;
           setIssue(controller.signal.aborted ? "已停止后续生成。已发送的请求可能仍在网页中处理。" : errorMessage(cause));
           setSetup(connecting && !controller.signal.aborted);
         } finally { setProgress(null); }
       });
-    } finally { inFlight.current = false; }
+    } finally { owner.controller = undefined; inFlight.current = false; }
   }
   return { edition, parked, active, progress, issue, setup, execute, importPage, reset, resume, setIssue, setSetup };
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, BookOpen, BookOpenText, ClipboardList, FileText, Image, ImagePlus, Leaf, Library, LoaderCircle, MoonStar, Network, Paperclip, RotateCw, Square, Waves, X } from "lucide-react";
 import type { Run } from "../App";
 import { errorMessage, type WorkspaceClient, type WorkspaceSnapshot } from "../lib/workspace";
@@ -54,11 +54,16 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
   const [picker, setPicker] = useState(false);
   const [format, setFormat] = useState<StudyFormat>("note");
   const [customCount, setCustomCount] = useState<number | null>(null);
+  const draft = useRef(0);
+  const clearDraft = useCallback(() => {
+    draft.current++;
+    setSample(null); setPaths([]); setFiles([]); setSelected([]); setInstruction("");
+    setCustomCount(null); setCustom(""); setPicker(false); setBinding(false); setMenu(false);
+  }, []);
   const { edition, parked, active, progress, issue, setup, execute, importPage, reset, resume, setIssue, setSetup } =
-    useStudyEdition({ startBlank, client, snapshot, onSnapshot, run, locked });
+    useStudyEdition({ startBlank, client, snapshot, onSnapshot, onLeave: clearDraft, run, locked });
   const text = useRef<HTMLTextAreaElement>(null);
   const more = useRef<HTMLDivElement>(null);
-  const priorProject = useRef(snapshot?.project.id);
   const library = useMemo(() => noteLibrary(snapshot), [snapshot]);
   const sources = library.filter(item => selected.includes(item.id));
   const disabled = locked || !!progress || !!active;
@@ -75,12 +80,6 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
     field.style.height = field.scrollHeight + "px";
   }, [instruction]);
   useEffect(() => {
-    if (priorProject.current && priorProject.current !== snapshot?.project.id) {
-      setSample(null); setSelected([]); setIssue(""); setInstruction(""); setPaths([]); setFiles([]); setCustomCount(null); setCustom(""); setPicker(false); setBinding(false); setMenu(false);
-    }
-    priorProject.current = snapshot?.project.id;
-  }, [snapshot?.project.id]);
-  useEffect(() => {
     if (!menu) return;
     const click = (e: PointerEvent) => { if (!more.current?.contains(e.target as Node)) setMenu(false); };
     const key = (e: KeyboardEvent) => {
@@ -93,15 +92,17 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
 
   function attach() {
     setMenu(false); setIssue("");
+    const version = draft.current;
     void run("选择资料", async () => {
       if (client.runtime === "browser" || client.runtime === "local-http") {
         const chosen = await chooseFiles(sourceAccept, true);
+        if (version !== draft.current) return;
         if (chosen.some(file => file.size > 32 * 1024 * 1024)) throw new Error("每个资料文件不得超过 32 MiB。");
         setFiles(previous => [...previous, ...chosen.filter(file => !previous.some(other => file.name === other.name && file.size === other.size && file.lastModified === other.lastModified))]);
         return;
       }
       const chosen = await client.call("choose_sources", undefined);
-      if (chosen.length) setPaths(previous => [...new Set([...previous, ...chosen])]);
+      if (version === draft.current && chosen.length) setPaths(previous => [...new Set([...previous, ...chosen])]);
     });
   }
   function chooseReference() {
@@ -110,15 +111,17 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
   }
   function loadReference(file?: File) {
     if (!file || disabled) return;
+    const version = draft.current;
     const required = edition?.referenceHash;
     if (!required) setSample(null);
     void run("查看风格参考图", async () => {
       setIssue("");
       try {
         const reference = await readStyleReference(file);
+        if (version !== draft.current) return;
         if (required && reference.sha256 !== required) throw new Error("这张图和本册的参考图不同，请选择原文件。");
         setSample(reference);
-      } catch (error) { setIssue(errorMessage(error)); }
+      } catch (error) { if (version === draft.current) setIssue(errorMessage(error)); }
     });
   }
   const matchingSample = sample && sample.sha256 === edition?.referenceHash ? sample : undefined;
@@ -133,7 +136,7 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
       active ? undefined : sample ?? undefined);
   }
   function newNote() {
-    reset(); setSample(null); setPaths([]); setFiles([]); setSelected([]); setInstruction(""); setCustomCount(null); setCustom("");
+    reset(); clearDraft();
     requestAnimationFrame(() => text.current?.focus());
   }
   function stop() {
@@ -258,12 +261,15 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
     </div>}
     {parked && !progress && !ready && <div className="note-recovery">
       <span title={parked.title}>{parked.title}</span>
-      <button type="button" disabled={locked} onClick={resume}>继续第 {parked.sheets.findIndex(s => !s.run) + 1} 页</button>
+      <button type="button" disabled={locked} onClick={() => { clearDraft(); resume(); }}>
+        {parked.ticket ? "返回待确认的任务" : `继续第 ${parked.page} 页`}
+      </button>
     </div>}
     {progress && <div className="note-progress" role="status"><LoaderCircle size={16}/>{progress.message}…</div>}
     {active && !progress && <div className="note-recovery"><ImagePlus size={16}/>上次生成尚未确认
       <button type="button" disabled={locked} onClick={() => submit()}>继续查看</button>
-      <button type="button" disabled={locked} onClick={onTask}>查看任务</button></div>}
+      <button type="button" disabled={locked} onClick={onTask}>查看任务</button>
+      <button type="button" disabled={locked} onClick={newNote}>暂存并新建</button></div>}
       </>}
     {issue && <div className="note-error" role="alert"><span>{issue}</span>
       {setup && <button type="button" disabled={locked} onClick={() => { void connect(); }}>连接浏览器扩展</button>}

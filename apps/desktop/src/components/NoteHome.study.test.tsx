@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { File as NodeFile } from "node:buffer";
 import { createHash, webcrypto } from "node:crypto";
@@ -81,8 +81,10 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
       origin: "chatgpt_ui", stored_path: "image.png", width: 512, height: 768, created_at: new Date().toISOString() });
     return Response.json({ ...meta, phase: "completed" });
   }));
+  let switchTask: (task: string) => void;
   function App() {
     const [state, setState] = useState(() => ({ ...snapshot, project: { ...snapshot.project, generated_images: [...images] } } as typeof snapshot));
+    switchTask = task => setState(current => ({ ...current, selected_task_id: task }));
     const [locked, setLocked] = useState(false);
     const run: Run = async (_, action) => {
       setLocked(true);
@@ -91,7 +93,7 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
     return <NoteHome client={client} snapshot={state} onSnapshot={setState} locked={locked} run={run} onTask={vi.fn()}/>;
   }
   const view = render(<App/>);
-  return { posts, calls, view, retained, reopen: () => render(<App/>) };
+  return { posts, calls, view, retained, reopen: () => render(<App/>), switchTask: (id: string) => act(() => switchTask(id)) };
 }
 function prepare(format: string) {
   fireEvent.click(button(format));
@@ -156,6 +158,44 @@ it("reopens an uncertain sheet by the same run ID and waits for an explicit acti
   fireEvent.click(button("继续生成第 3 页"));
   await screen.findByText("课堂讲义 · 共 3 页");
   expect(posts).toHaveLength(3);
+});
+
+it("parks a pending web result without resubmitting and resumes it by the same ID", async () => {
+  const { posts } = start({ pauseSecond: true });
+  prepare("课堂讲义");
+  fireEvent.click(button("生成讲义"));
+  fireEvent.click(await screen.findByRole("button", { name: "暂存并新建" }));
+  expect(screen.getByLabelText("笔记内容")).toHaveValue("");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(sessionStorage.getItem(sessionStorage.key(0)!)).toContain(posts[1].run_id);
+  fireEvent.click(button("返回待确认的任务"));
+  expect(screen.getByText("课堂讲义 · 已保存 1 / 3 页")).toBeVisible();
+  fireEvent.click(button("继续查看进度"));
+  await screen.findByText("课堂讲义 · 已保存 2 / 3 页");
+  expect(posts).toHaveLength(2);
+});
+
+it("clears an unsubmitted draft and reference after a task change within one project", async () => {
+  const { posts, switchTask } = start();
+  prepare("思维导图"); pickReference();
+  await screen.findByAltText("风格参考图预览");
+  switchTask("other-task");
+  expect(screen.getByLabelText("笔记内容")).toHaveValue("");
+  expect(screen.queryByAltText("风格参考图预览")).toBeNull();
+  expect(button("生成导图")).toBeDisabled();
+  expect(posts).toHaveLength(0);
+});
+
+it("will not send a subsequent page on a different task while a prior result is outstanding", async () => {
+  const { posts, switchTask } = start({ firstGenerating: true });
+  prepare("课堂讲义");
+  fireEvent.click(button("生成讲义"));
+  await screen.findByText("正在生成图片");
+  switchTask("other-task");
+  await waitFor(() => expect(screen.getByLabelText("笔记内容")).toBeEnabled(), { timeout: 4500 });
+  expect(screen.getByLabelText("笔记内容")).toHaveValue("");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(posts).toHaveLength(1);
 });
 
 it("cancellation halts the queue before the next sheet", async () => {
