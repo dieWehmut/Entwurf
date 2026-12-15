@@ -10,6 +10,12 @@
 
 扩展只在 `https://chatgpt.com/images` 发起任务。登录过期时，请在浏览器重新登录。出现 `image_intent_unverified` 时，请检查图像页是否显示“描述新图片”等提示。页面变化导致无法确认图像模式时，扩展会停下。出现 `submission_uncertain` 时，请先查看任务页，避免重复提交。取消任务只能停止本机后续处理，网页可能仍在生成。
 
+## 用一张图片示范风格
+
+0.1.2 支持从 Entwurf 0.1.4 的附件菜单选择「添加风格参考图」。请先预览内容，确认后才会逐页附上图片原件。参考图限一张 PNG、JPEG 或 WebP，最大 4 MiB。该图会改用临时名称，文件中的元数据会保留。若扩展没有识别到上传控件、图片预览或对应的文件，停止本页并检查网页，可以改用手动导入。
+
+更新扩展时，请先处理现有任务。将新版压缩包解压到独立目录，在扩展管理页重新加载对应版本。确认显示 0.1.2 后刷新 ChatGPT 图像页，在受信任的浏览器配置中重新检查配对。旧版本仍可生成纯文字要求的图片。
+
 ## Browser and submission boundaries
 
 This extension uses the signed-in Chrome or Edge profile. It has no native app,
@@ -53,7 +59,16 @@ without user information, query parameters or fragments. It stores the token in
 the local extension settings and sends it in the first WebSocket frame.
 The server must acknowledge authentication and authorize each task.
 
-The client authenticates with `{"type":"authenticate","token":"..."}`.
+The client authenticates with `{"type":"authenticate","token":"...","style_reference_v1":true}`.
+The optional flag advertises attachment support. After pairing, status returns
+`style_reference: true` only for a capable browser. A reference start requires
+`expected_provider: "browser"` on the local HTTP request and an explicit
+`style_reference` containing `sha256`, `mime_type` and padded `base64`. The
+extension receives these fields in `run.style_reference` and the digest in
+`run.reference_sha256`. Only the digest belongs in saved run metadata.
+The browser verifies the bytes and the sole visible attachment before sending.
+A changed or unconfirmed attachment blocks submission, including after reload.
+
 The server responds with `{"type":"authenticated"}` and can then send these messages.
 
 ```jsonl
