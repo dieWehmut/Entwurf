@@ -39,5 +39,5 @@ export async function captureOriginal(url, { fetch: fetchImage = globalThis.fetc
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || width * height > 64_000_000) throw new Error('image_dimensions_rejected');
   let binary = '';
   for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
-  return { mime_type, bytes_base64: btoa(binary), sha256: await sha256(bytes) };
+  return { mime_type, width, height, bytes_base64: btoa(binary), sha256: await sha256(bytes) };
 }

@@ -9,6 +9,8 @@ test('original bytes are preserved while misleading MIME types are ignored', asy
     decode: async () => ({ width: 1024, height: 1024, close() {} })
   });
   assert.equal(captured.mime_type, 'image/png');
+  assert.equal(captured.width, 1024);
+  assert.equal(captured.height, 1024);
   assert.deepEqual(Buffer.from(captured.bytes_base64, 'base64'), Buffer.from(png));
   assert.equal(captured.sha256, '7f47b756761a46e6d4a4d96f0d8a4448f8449235009d1f3ad1493f5c773c19e8');
 });

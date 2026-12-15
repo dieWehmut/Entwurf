@@ -1,3 +1,5 @@
+import { IMAGES_URL } from './images.mjs';
+
 const identity = ['run_id', 'task_id', 'base_version_id', 'prompt_sha256'];
 const terminal = new Set(['completed', 'cancelled', 'failed']);
 export const MAX_BYTES = 32 * 1024 * 1024;
@@ -9,6 +11,23 @@ export function safeCode(error) {
   const code = error?.message;
   return typeof code === 'string' && /^[a-z][a-z0-9_]{1,60}$/.test(code) ? code : 'adapter_failed';
 }
+
+// Build provenance from our verified run and the decoded download. Never persist
+// the prompt text, conversation address or temporary image links in these records.
+async function attributedImage(record, artifact, capturedAt) {
+  const { mime_type, bytes_base64, sha256: image_sha256, width, height } = artifact;
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(mime_type) || typeof bytes_base64 !== 'string' ||
+      bytes_base64.length > Math.ceil(MAX_BYTES / 3) * 4) throw new Error('invalid_artifact');
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 ||
+      width * height > 64_000_000) throw new Error('image_dimensions_rejected');
+  const bytes = Uint8Array.from(atob(bytes_base64), c => c.charCodeAt(0));
+  if (!bytes.length || bytes.length > MAX_BYTES || await sha256(bytes) !== image_sha256) throw new Error('invalid_artifact');
+  const { run_id, task_id, base_version_id, prompt_sha256, entry_url } = record;
+  const attribution = { provider: 'chatgpt-web-images', entry_url, run_id, task_id, base_version_id, prompt_sha256,
+    image_sha256, mime_type, width, height, captured_at: new Date(capturedAt).toISOString() };
+  return { type: 'artifact', run_id, task_id, base_version_id, mime_type, bytes_base64, sha256: image_sha256, attribution };
+}
+
 export class RunExecutor {
   constructor({ store, transport, emit, artifactStore, now = () => Date.now() }) {
     Object.assign(this, { store, transport, emit, artifactStore, now });
@@ -54,16 +73,19 @@ export class RunExecutor {
       if (this.now() >= record.generation_deadline_at) throw new Error('generation_timeout');
       delete record.detail;
       if (observation.phase === 'image_ready') {
+        if (record.entry_url !== IMAGES_URL) throw new Error('image_intent_unverified');
         record.phase = 'downloading'; await this.report(record);
+        if (this.cancelled.has(run_id)) return record;
         const artifact = await this.transport.capture(record.target, run_id, observation);
         if (this.cancelled.has(run_id)) return record;
-        if (!['image/png', 'image/jpeg', 'image/webp'].includes(artifact.mime_type) || typeof artifact.bytes_base64 !== 'string' || artifact.bytes_base64.length > Math.ceil(MAX_BYTES / 3) * 4) throw new Error('invalid_artifact');
-        const bytes = Uint8Array.from(atob(artifact.bytes_base64), c => c.charCodeAt(0));
-        if (!bytes.length || bytes.length > MAX_BYTES || await sha256(bytes) !== artifact.sha256) throw new Error('invalid_artifact');
-        const message = { type: 'artifact', run_id, task_id: record.task_id, base_version_id: record.base_version_id, ...artifact };
+        const message = await attributedImage(record, artifact, this.now());
+        if (this.cancelled.has(run_id)) return record;
+        record.attribution = message.attribution;
+        await this.store.put(record);
         await this.artifactStore?.put(message);
+        if (this.cancelled.has(run_id)) return record;
         record.phase = 'awaiting_import'; await this.report(record);
-        this.emit(message);
+        if (!this.cancelled.has(run_id)) this.emit(message);
       } else { record.phase = 'generating'; await this.report(record); }
     } catch (error) {
       // A background renderer can respond late when Windows locks/occludes it.
@@ -85,6 +107,7 @@ export class RunExecutor {
       record.phase = 'cancelled'; delete record.detail;
       if (this.active === run_id) this.active = null;
       await this.report(record);
+      await this.artifactStore?.remove(run_id);
       this.emit({ type: 'status', run_id, phase: 'cancelled', external_generation_stopped: false });
       return record;
     });
@@ -102,16 +125,25 @@ export class RunExecutor {
     await this.artifactStore?.remove(run_id);
     return record;
   }); }
-  async status(run_id) {
+  status(run_id) { return this.exclusive(async () => {
     const record = await this.store.get(run_id);
     if (!record) throw new Error('unknown_run');
-    this.emitStatus(record);
     if (record.phase === 'awaiting_import') {
       const artifact = await this.artifactStore?.get(run_id);
-      if (artifact) this.emit(artifact);
+      if (record.entry_url !== IMAGES_URL || !record.attribution || !artifact?.attribution ||
+          artifact.sha256 !== record.attribution.image_sha256 || artifact.run_id !== run_id ||
+          Object.keys(record.attribution).some(key => record.attribution[key] !== artifact.attribution[key])) {
+        record.phase = 'paused';
+        record.detail = 'artifact_unverified';
+        return this.report(record);
+      }
+      this.emitStatus(record);
+      if (!this.cancelled.has(run_id)) this.emit(artifact);
+    } else {
+      this.emitStatus(record);
     }
     return record;
-  }
+  }); }
   start(run) { return this.exclusive(() => this.startOnce(run)); }
   async startOnce(run) {
     for (const key of identity.slice(0, 3)) {
@@ -138,6 +170,8 @@ export class RunExecutor {
     await this.report(record);
     try {
       const prepared = await this.transport.prepare(run);
+      if (prepared?.entry_url !== IMAGES_URL) throw new Error('image_intent_unverified');
+      record.entry_url = IMAGES_URL;
       record.target = prepared.target;
       if (this.cancelled.has(run.run_id)) throw new Error('cancelled');
       record.phase = 'submit_intent';
