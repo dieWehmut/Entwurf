@@ -26,12 +26,8 @@ pub async fn start(app: &tauri::AppHandle) -> Result<(), String> {
                     .join("resources/pdfium"),
             );
             config.tesseract_dir = super::tesseract_dir();
-            config.native_adapter = Some(
-                app.path()
-                    .resource_dir()
-                    .map_err(|e| e.to_string())?
-                    .join("resources/gpt-bridge/Entwurf.Bridge.exe"),
-            );
+            // Study sheets use the signed-in ChatGPT Images website exclusively.
+            config.native_adapter = None;
             let server = entwurf_web::ServerState::new(config)?;
             let resolver = app.asset_resolver();
             let assets: entwurf_web::AssetProvider = Arc::new(move |path| {

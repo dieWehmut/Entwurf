@@ -98,6 +98,8 @@ pub struct PairingInfo {
 }
 #[derive(Deserialize)]
 pub(crate) struct StartRun {
+    #[serde(default)]
+    expected_provider: Option<String>,
     run_id: String,
     task_id: String,
     base_version_id: String,
@@ -451,6 +453,15 @@ impl AutomationState {
                 return Err(AutomationError("run_conflict"));
             }
             return Ok((false, current_view(&i, old)));
+        }
+        // Check under the same lock as dispatch. A provider change after the
+        // status probe must never redirect material to another adapter.
+        if request
+            .expected_provider
+            .as_ref()
+            .is_some_and(|p| p != &i.database.provider)
+        {
+            return Err(AutomationError("provider_mismatch"));
         }
         if *self.0.shutdown.borrow() {
             return Err(AutomationError("server_shutting_down"));

@@ -41,6 +41,7 @@ impl IntoResponse for AutomationError {
             "run_not_found" | "artifact_unavailable" => StatusCode::NOT_FOUND,
             "run_active"
             | "run_conflict"
+            | "provider_mismatch"
             | "automation_unavailable"
             | "invalid_acknowledgement"
             | "run_completed" => StatusCode::CONFLICT,

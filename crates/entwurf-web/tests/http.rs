@@ -54,6 +54,17 @@ fn fresh_install_prefers_browser_even_when_native_adapter_is_bundled() {
     assert_eq!(restarted.automation.provider().unwrap(), "browser");
 }
 
+#[test]
+fn web_only_upgrade_migrates_idle_desktop_preferences() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = ServerConfig::new(temp.path().join("data"), "".into());
+    let old = ServerState::new(config.clone()).unwrap();
+    old.automation.set_provider("windows").unwrap();
+    drop(old);
+    let current = ServerState::new(config).unwrap();
+    assert_eq!(current.automation.provider().unwrap(), "browser");
+}
+
 #[tokio::test]
 async fn shutdown_rejects_local_requests_and_keeps_persisted_pairing() {
     let temp = tempfile::tempdir().unwrap();

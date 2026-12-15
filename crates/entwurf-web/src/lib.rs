@@ -72,10 +72,16 @@ impl ServerState {
         )
         .map_err(|e| e.to_string())?;
         if automation.provider().map_err(|e| e.to_string())? == "windows" {
-            // Already-paired Pages clients reuse their saved capability after a
-            // service restart. Restore the selected adapter without requiring
-            // another pairing or submitting any saved run again.
-            let _ = native.start(automation.native_pairing_info());
+            if config.native_adapter.is_none() {
+                // Browser-only desktop update. Never transfer an unfinished job
+                // between providers. Its owner can still import or cancel it.
+                match automation.set_provider("browser") {
+                    Ok(()) | Err(entwurf_automation::AutomationError("run_active")) => {}
+                    Err(error) => return Err(error.to_string()),
+                }
+            } else {
+                let _ = native.start(automation.native_pairing_info());
+            }
         }
         Ok(Arc::new(Self {
             config,

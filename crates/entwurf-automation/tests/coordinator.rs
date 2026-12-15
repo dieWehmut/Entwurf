@@ -393,6 +393,21 @@ fn separate_start(id: &str) -> Value {
 }
 
 #[tokio::test]
+async fn web_study_request_cannot_be_sent_to_the_native_peer() {
+    let f = Fixture::new().await;
+    let _native = native_ready(&f).await;
+    let mut request = start_request();
+    request["expected_provider"] = json!("browser");
+    let (code, body) = f
+        .http("POST", "/api/automation/runs", &f.token, request)
+        .await;
+    assert_eq!(code, 409);
+    assert_eq!(body["error"], "provider_mismatch");
+    assert_eq!(f.state.status().unwrap()["busy"], false);
+    assert_eq!(f.state.provider().unwrap(), "windows");
+}
+
+#[tokio::test]
 async fn fresh_parked_native_run_allows_a_new_run_without_changing_or_resuming_it() {
     let f = Fixture::with_database(Some(parked_database(1))).await;
     let mut socket = native_ready(&f).await;
