@@ -190,6 +190,45 @@ test("settings categories preserve OCR drafts and save real browser preferences 
   expect(errors).toEqual([]);
 });
 
+test("刷新后只恢复参考图指纹，手动导入时拦截相同原件", async ({ page, context, baseURL }) => {
+  const blocked: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const local = new URL(baseURL!).origin;
+  await context.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (/^https?:$/.test(url.protocol) && (url.origin !== local || url.pathname.includes("/api/automation"))) {
+      blocked.push(url.origin + url.pathname);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const reference = { name: "lesson-reference.png", mimeType: "image/png", buffer: await readFile(fileURLToPath(new URL("../public/icon.png", import.meta.url))) };
+  await page.goto("./");
+  await expect(page.getByLabel("选择风格参考图")).toBeEnabled();
+  await page.getByLabel("选择风格参考图").setInputFiles(reference);
+  await expect(page.getByRole("img", { name: "风格参考图预览" })).toBeVisible();
+  await button("思维导图").click();
+  await page.getByLabel("笔记内容", { exact: true }).fill("参考图讲义");
+  await button("从网页逐页导入").click();
+  await expect(page.getByLabel("本页出图要求")).toHaveValue(/参考图讲义/);
+  await expect(page.getByRole("img", { name: "本册风格参考图" })).toBeVisible();
+  await expect(page.getByText("在 ChatGPT 网页生成并下载原图。这里只整理文字，不会自动发送。", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("本页出图要求")).toHaveValue(/参考图讲义/);
+  await expect(page.getByRole("button", { name: "重新选择参考图", exact: true })).toBeVisible();
+  await expect(page.getByText("请在 ChatGPT 图像页附上同一张参考图，再粘贴要求。", { exact: true })).toBeVisible();
+  await page.getByLabel("选择本页原图").setInputFiles(reference);
+  await expect(page.getByRole("img", { name: "待核对的本页原图" })).toBeVisible();
+  await expect(button("确认并保存本页")).toBeEnabled();
+  await button("确认并保存本页").click();
+  await expect(page.getByRole("alert")).toContainText("选中了风格参考图，请改选本页在 ChatGPT 下载的原图。");
+  await expect(page.getByText("原图已保存", { exact: true })).toHaveCount(0);
+  expect(blocked).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test("手动导入保留两份本地原图，可跨任务合订、调序并验证 PDF 书签", async ({ page, context, baseURL }, testInfo) => {
   const blocked: string[] = [];
   const errors: string[] = [];

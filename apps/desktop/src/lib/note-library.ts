@@ -1,9 +1,23 @@
 import type { WorkspaceSnapshot } from "./workspace";
 
+// A diagnostic stays with its source in the local review. Do not put
+// filenames or page notices from other tasks into a generation prompt.
+export function emptyPageNotice(notes: readonly string[] = []) {
+  const prefix = "ingestion_diagnostic:";
+  for (const item of notes) {
+    if (!item.startsWith(prefix)) continue;
+    try {
+      const report = JSON.parse(item.slice(prefix.length));
+      if (report?.code === "pdf_page_text_empty" && typeof report.message === "string") return report.message;
+    } catch { /* Other diagnostics remain available in the source view. */ }
+  }
+}
+
 export interface LibraryItem {
   id: string;
   name: string;
   taskTitle: string;
+  notice?: string;
   kind: string;
   text: string;
 }
@@ -41,7 +55,7 @@ export function noteLibrary(snapshot: WorkspaceSnapshot | null): LibraryItem[] {
       const name = file.original_name === "笔记内容.md" ? task.title : file.original_name.split(/[\\/]/).pop() || task.title;
       items.set(hash, {
         id: task.id + ":" + version.id + ":" + file.id,
-        name, taskTitle: task.title, kind: file.kind,
+        name, taskTitle: task.title, kind: file.kind, notice: emptyPageNotice(file.notes),
         text: [...blocks].join("\n\n"),
       });
     }

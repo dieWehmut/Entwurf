@@ -12,7 +12,7 @@ import { NoteHome } from "./NoteHome";
 const button = (name: string) => screen.getByRole("button", { name });
 const count = () => screen.getByRole("combobox", { name: "生成页数" });
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
-type Request = { run_id: string; task_id: string; base_version_id: string; prompt: string };
+type Request = { run_id: string; task_id: string; base_version_id: string; prompt: string; style_reference?: { sha256: string; base64: string } };
 
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear();
@@ -24,7 +24,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); });
 
-function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGenerating?: boolean; provider?: string } = {}) {
+function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGenerating?: boolean; provider?: string; capable?: boolean; missingText?: boolean } = {}) {
   const snapshot = fixture();
   const posts: Request[] = [], calls: string[] = [];
   const images: GeneratedImage[] = [];
@@ -37,6 +37,20 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
       case "choose_sources": return Array.from({ length: 5 }, (_, i) => "/local/directory/资料" + i + ".pdf");
       case "create_task": return { ...snapshot, current_version: null };
       case "import_note_text": return snapshot;
+      case "import_sources": {
+        const version = snapshot.current_version!;
+        const ir = version.ir;
+        const node = ir.nodes[0];
+        const sourceId = node.anchors[0].source_id;
+        ir.project_id = snapshot.project.id;
+        ir.task_id = snapshot.selected_task_id!;
+        ir.sources = [{ id: sourceId, kind: "pdf", original_name: "课件.pdf", byte_len: 2, imported_at: "", content_hash: "fixture",
+          stored_path: "private/file", notes: options.missingText ? [
+            'ingestion_diagnostic:{"level":"info","code":"pdf_page_text_empty","message":"第 10-11 页未提取到文字。"}',
+          ] : [] }];
+        ir.nodes = [{ ...node, origin: "source", anchors: [node.anchors[0]], body: "可识别的课件正文" }];
+        return snapshot;
+      }
       case "workspace_snapshot": return { ...snapshot, project: { ...snapshot.project, generated_images: [...images] } };
       case "open_chatgpt_images": return null;
       case "import_generated_image": {
@@ -52,10 +66,10 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
     }
   }) } as unknown as WorkspaceClient;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
-    if (url.endsWith("/status")) return Response.json({ connected: true, available: true, provider: options.provider ?? "browser" });
+    if (url.endsWith("/status")) return Response.json({ connected: true, available: true, provider: options.provider ?? "browser", style_reference: options.capable });
     if (url.endsWith("/runs")) posts.push(JSON.parse(String(init.body)));
     const job = posts.at(-1)!;
-    const meta = { ...job, prompt_sha256: sha(job.prompt) };
+    const meta = { ...job, reference_sha256: job.style_reference?.sha256, prompt_sha256: sha(job.prompt) };
     if (url.endsWith("/cancel")) cancelled = true;
     if (cancelled) return Response.json({ ...meta, phase: "cancelled" });
     if (posts.length === 1 && options.firstGenerating) return Response.json({ ...meta, phase: "generating" });
@@ -229,4 +243,82 @@ it("does not overwrite an older project's pending ticket or recover it under ano
   fireEvent.click(button("继续第 1 页"));
   expect(screen.getByText("查看本页出图要求")).toBeVisible();
   expect(sessionStorage.getItem(key)).toBe(other);
+});
+
+const styleImage = (seed = 21) => new NodeFile([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, seed)], "私人姓名.png", { type: "image/png" });
+function pickReference(seed?: number) {
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 600, height: 400, close: vi.fn() })));
+  fireEvent.change(screen.getByLabelText("选择风格参考图"), { target: { files: [styleImage(seed)] } });
+}
+it("holds a reference for consent, permits one proof and restores the rest by digest only", async () => {
+  const { posts, view, reopen } = start({ capable: true });
+  prepare("课堂讲义");
+  pickReference();
+  await screen.findByAltText("风格参考图预览");
+  fireEvent.click(button("核对出图内容"));
+  await screen.findByText("查看待发送的 3 页要求");
+  expect(posts).toHaveLength(0);
+  fireEvent.click(button("只生成第 1 页"));
+  await screen.findByText("课堂讲义 · 已保存 1 / 3 页");
+  expect(posts).toHaveLength(1);
+  const sent = posts[0].style_reference!;
+  expect(sent.base64).toBe(Buffer.from(await styleImage().arrayBuffer()).toString("base64"));
+  expect(posts[0].prompt).toContain("附件只用作风格参考");
+  expect(JSON.stringify(posts)).not.toContain("私人姓名");
+  expect(JSON.stringify(sessionStorage)).toContain(sent.sha256);
+  expect(JSON.stringify(sessionStorage)).not.toContain(sent.base64);
+  view.unmount();
+  reopen();
+  expect(button("继续生成第 2 至 3 页")).toBeDisabled();
+  pickReference(9);
+  await screen.findByText(/这张图和本册的参考图不同/);
+  expect(posts).toHaveLength(1);
+  pickReference();
+  await screen.findByAltText("本册风格参考图");
+  fireEvent.click(button("继续生成第 2 至 3 页"));
+  await screen.findByText("课堂讲义 · 共 3 页");
+  expect(posts.map(p => p.style_reference?.sha256)).toEqual(Array(3).fill(sent.sha256));
+  expect(new Set(posts.map(p => p.run_id)).size).toBe(3);
+});
+
+it("does not silently drop the reference on a previous extension", async () => {
+  const { posts, calls } = start();
+  prepare("思维导图"); pickReference();
+  await screen.findByAltText("风格参考图预览");
+  fireEvent.click(button("核对出图内容"));
+  await screen.findByText(/还不支持风格图/);
+  expect(posts).toHaveLength(0);
+  expect(calls).not.toContain("create_task");
+});
+
+it("blocks accidental import of the exact reference in the manual browser workflow", async () => {
+  const { posts, retained } = start();
+  prepare("思维导图"); pickReference();
+  await screen.findByAltText("风格参考图预览");
+  fireEvent.click(button("从网页逐页导入"));
+  await screen.findByText(/请在 ChatGPT 图像页附上同一张参考图/);
+  fireEvent.change(screen.getByLabelText("选择本页原图"), { target: { files: [styleImage()] } });
+  const img = await screen.findByAltText("待核对的本页原图");
+  Object.defineProperties(img, { naturalWidth: {value: 600}, naturalHeight: {value: 400} });
+  fireEvent.load(img);
+  fireEvent.click(button("确认并保存本页"));
+  await screen.findByText(/选中了风格参考图/);
+  expect(posts).toHaveLength(0);
+  expect(retained.size).toBe(0);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("holds an incomplete PDF for review without sending the diagnostic", async () => {
+  const { posts } = start({ missingText: true });
+  prepare("思维导图");
+  fireEvent.click(button("添加资料"));
+  fireEvent.click(button("添加本地文件"));
+  await screen.findByText("资料0.pdf");
+  fireEvent.click(button("生成导图"));
+  await screen.findByText(/课件.pdf · 第 10-11 页未提取到文字/);
+  expect(posts).toHaveLength(0);
+  fireEvent.click(button("确认生成"));
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].prompt).toContain("可识别的课件正文");
+  expect(posts[0].prompt).not.toMatch(/private\/|pdf_page_text_empty|未提取到文字/);
 });

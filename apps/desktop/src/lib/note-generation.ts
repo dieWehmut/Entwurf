@@ -1,5 +1,6 @@
 import { automationReason, createAutomationService, getAutomationAccess, importAutomationImage, type AutomationRun, type AutomationService } from "./automation";
-import { noteTextLimit, selectedText, type LibraryItem } from "./note-library";
+import type { StyleReference } from "./style-reference";
+import { emptyPageNotice, noteTextLimit, selectedText, type LibraryItem } from "./note-library";
 import { noteMaterial } from "./note-material";
 import { notePrompt } from "./note-styles";
 import type { WorkspaceClient, WorkspaceSnapshot } from "./workspace";
@@ -17,7 +18,7 @@ export interface NoteTarget {
   task: string;
   version: string;
 }
-export interface Ticket extends NoteTarget { run: string; sheetId?: string }
+export interface Ticket extends NoteTarget { run: string; sheetId?: string; referenceHash?: string }
 export interface Progress {
   message: string;
   connecting?: boolean;
@@ -58,13 +59,14 @@ const browserMessages: Record<string, string> = {
 export function webImageReason(reason?: string) {
   return (reason && browserMessages[reason]) || automationReason(reason);
 }
-export async function checkWebImages(service: AutomationService, observing = false) {
+export async function checkWebImages(service: AutomationService, observing = false, withReference = false) {
   const status = await service.status();
   if (status.provider !== "browser") throw new Error(webImagesRequired);
   // A disconnected extension must not prevent recovery of an already stored image.
   if (observing) return;
   if (status.busy) throw new Error("另有图片正在生成，请稍后再试。");
   if (!status.available || !status.connected) throw new Error(webImageReason(status.reason));
+  if (withReference && !status.style_reference) throw new Error(webImageReason("style_reference_unsupported"));
 }
 function checkStopped(hooks: NoteHooks) {
   if (hooks.signal?.aborted) throw new Error("已停止后续生成。");
@@ -79,7 +81,8 @@ async function newNotebook(client: WorkspaceClient) {
   return client.call("create_project", { root, name });
 }
 function verify(run: AutomationRun, ticket: Ticket) {
-  if (run.run_id !== ticket.run || run.task_id !== ticket.task || run.base_version_id !== ticket.version) {
+  if (run.run_id !== ticket.run || run.task_id !== ticket.task || run.base_version_id !== ticket.version ||
+      (ticket.referenceHash && run.reference_sha256 !== ticket.referenceHash)) {
     throw new Error("服务器返回的图片与当前笔记不匹配，已停止导入。");
   }
 }
@@ -147,11 +150,11 @@ function documents(snapshot: WorkspaceSnapshot) {
   const version = snapshot.current_version;
   if (!version?.ir.sources.length) throw new Error("没有可读的资料，请重新选择文件。");
   return version.ir.sources.map(source => ({
-    name: filename(source.original_name),
+    name: filename(source.original_name), notice: emptyPageNotice(source.notes),
     text: noteMaterial({ ...snapshot, current_version: { ...version, ir: { ...version.ir, sources: [source] } } }),
   }));
 }
-export async function prepareNote(client: WorkspaceClient, current: WorkspaceSnapshot | null, request: NoteRequest, hooks: NoteHooks, manual = false) {
+export async function prepareNote(client: WorkspaceClient, current: WorkspaceSnapshot | null, request: NoteRequest, hooks: NoteHooks, manual = false, withReference = false) {
   const { sources, files = [] } = request;
   const nativePaths = request.paths;
   const hasFiles = !!(nativePaths.length || files.length);
@@ -166,7 +169,7 @@ export async function prepareNote(client: WorkspaceClient, current: WorkspaceSna
   if (!manual) {
     hooks.progress({ message: "正在连接 ChatGPT 网页图像", connecting: true });
     service = await serviceFor(client);
-    await checkWebImages(service);
+    await checkWebImages(service, false, withReference);
   }
   checkStopped(hooks);
   hooks.progress({ message: "正在整理资料" });
@@ -178,7 +181,7 @@ export async function prepareNote(client: WorkspaceClient, current: WorkspaceSna
   hooks.checkpoint(snapshot);
   const taskId = snapshot.selected_task_id;
   if (!taskId || snapshot.project.id !== project || snapshot.current_version) throw new Error("未能建立独立的笔记任务。");
-  const inputs: { name: string; text: string }[] = [];
+  const inputs: { name: string; text: string; notice?: string }[] = [];
   if (hasFiles) {
     const paths = files.length ? await client.call("choose_sources", { files }) : nativePaths;
     if (files.length && paths.length !== files.length) throw new Error("资料上传不完整，请重新选择。");
@@ -207,24 +210,27 @@ export async function prepareNote(client: WorkspaceClient, current: WorkspaceSna
     title: filename(doc.name).replace(/[\r\n]/g, " ").replace(/\.(?:pdf|md|markdown|tex|latex)$/i, ""),
     body: doc.text.trim(),
   }));
-  return { target: { project, task: taskId, version }, title, material, documentsForPlan, service, snapshot };
+  const notices = inputs.flatMap(input => input.notice ? [filename(input.name) + " · " + input.notice] : []);
+  return { target: { project, task: taskId, version }, title, material, documentsForPlan, service, snapshot, notices };
 }
 
-export async function submitNoteSheet(client: WorkspaceClient, target: NoteTarget, prompt: string, hooks: NoteHooks, readyService?: AutomationService) {
+export async function submitNoteSheet(client: WorkspaceClient, target: NoteTarget, prompt: string, hooks: NoteHooks, readyService?: AutomationService, reference?: StyleReference) {
   checkStopped(hooks);
   const service = readyService ?? await serviceFor(client);
-  await checkWebImages(service);
+  await checkWebImages(service, false, !!reference);
   checkStopped(hooks);
-  const ticket = { ...target, run: crypto.randomUUID() };
+  const ticket = { ...target, run: crypto.randomUUID(), ...(reference && { referenceHash: reference.sha256 }) };
   hooks.pending(ticket);
   hooks.progress({ message: "正在提交生成请求" });
   let first;
   try {
-    first = await service.start({ run_id: ticket.run, task_id: ticket.task, base_version_id: ticket.version, prompt });
+    first = await service.start({ run_id: ticket.run, task_id: ticket.task, base_version_id: ticket.version, prompt,
+      ...(reference && { style_reference: reference }) });
   } catch (cause) {
     // The server can accept the request even if the first response never arrives.
     if (cause instanceof Error && "status" in cause && typeof cause.status === "number" && cause.status >= 400 && cause.status < 500) {
       hooks.pending(null);
+      if (reference) throw new Error(webImageReason(cause.message));
       throw cause;
     }
   }

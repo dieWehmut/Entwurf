@@ -4,6 +4,7 @@ import type { Run } from "../App";
 import { errorMessage, type WorkspaceClient, type WorkspaceSnapshot } from "../lib/workspace";
 import { chooseFiles, sourceAccept } from "../lib/web-files";
 import { pairAutomation } from "../lib/automation";
+import { readStyleReference, type StyleReference } from "../lib/style-reference";
 import { filename } from "../lib/note-generation";
 import type { StudyFormat } from "../lib/study-edition";
 import { noteLibrary } from "../lib/note-library";
@@ -14,6 +15,7 @@ import { StudyReview, studyLabels } from "./StudyReview";
 import { useStudyEdition } from "./useStudyEdition";
 import { NoteStyleMenu } from "./NoteStyleMenu";
 import "../styles/note-home.css";
+import "../styles/lesson-ready.css";
 
 const styleKey = "entwurf.note-style.v1";
 const formats = [
@@ -40,6 +42,8 @@ interface Props {
 }
 export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked, onTask }: Props) {
   const [instruction, setInstruction] = useState("");
+  const [sample, setSample] = useState<StyleReference | null>(null);
+  const referencePicker = useRef<HTMLInputElement>(null);
   const [paths, setPaths] = useState<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -62,7 +66,7 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
   const attachments = sources.length + paths.length + files.length;
   const book = format === "handout" || format === "review";
   const count = !book ? 1 : customCount ?? Math.min(16, Math.max(attachments, format === "review" ? 4 : 3));
-  const action = format === "note" ? "生成图片" : format === "mind-map" ? "生成导图" : format === "handout" ? "生成讲义" : "生成复习资料";
+  const action = sample ? "核对出图内容" : format === "note" ? "生成图片" : format === "mind-map" ? "生成导图" : format === "handout" ? "生成讲义" : "生成复习资料";
 
   useEffect(() => {
     const field = text.current;
@@ -72,7 +76,7 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
   }, [instruction]);
   useEffect(() => {
     if (priorProject.current && priorProject.current !== snapshot?.project.id) {
-      setSelected([]); setIssue(""); setInstruction(""); setPaths([]); setFiles([]); setCustomCount(null); setCustom(""); setPicker(false); setBinding(false); setMenu(false);
+      setSample(null); setSelected([]); setIssue(""); setInstruction(""); setPaths([]); setFiles([]); setCustomCount(null); setCustom(""); setPicker(false); setBinding(false); setMenu(false);
     }
     priorProject.current = snapshot?.project.id;
   }, [snapshot?.project.id]);
@@ -100,16 +104,36 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
       if (chosen.length) setPaths(previous => [...new Set([...previous, ...chosen])]);
     });
   }
+  function chooseReference() {
+    setMenu(false);
+    referencePicker.current?.click();
+  }
+  function loadReference(file?: File) {
+    if (!file || disabled) return;
+    const required = edition?.referenceHash;
+    if (!required) setSample(null);
+    void run("查看风格参考图", async () => {
+      setIssue("");
+      try {
+        const reference = await readStyleReference(file);
+        if (required && reference.sha256 !== required) throw new Error("这张图和本册的参考图不同，请选择原文件。");
+        setSample(reference);
+      } catch (error) { setIssue(errorMessage(error)); }
+    });
+  }
+  const matchingSample = sample && sample.sha256 === edition?.referenceHash ? sample : undefined;
+
   function submit(manual = false) {
     if (locked || progress || (!active && !ready)) return;
     if (!active && selected.length !== sources.length) {
       setIssue("资料库已更新，请重新选择本次资料。"); setPicker(true); return;
     }
     setMenu(false);
-    void execute(active ? undefined : { instruction, sources, paths, files, styleId, custom, format, count }, manual);
+    void execute(active ? undefined : { instruction, sources, paths, files, styleId, custom, format, count }, manual,
+      active ? undefined : sample ?? undefined);
   }
   function newNote() {
-    reset(); setPaths([]); setFiles([]); setSelected([]); setInstruction(""); setCustomCount(null); setCustom("");
+    reset(); setSample(null); setPaths([]); setFiles([]); setSelected([]); setInstruction(""); setCustomCount(null); setCustom("");
     requestAnimationFrame(() => text.current?.focus());
   }
   function stop() {
@@ -130,8 +154,16 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
     requestAnimationFrame(() => text.current?.focus());
   }
   return <section className={`note-home${edition ? " has-result" : ""}`} aria-labelledby="home-heading">
+    <input type="file" hidden aria-label="选择风格参考图" accept="image/png,image/jpeg,image/webp" disabled={disabled}
+      ref={referencePicker} onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        loadReference(file);
+      }}/>
     {edition && snapshot ? <StudyReview client={client} snapshot={snapshot} edition={edition} progress={progress} locked={locked}
-      recovering={!!active} failed={!!issue} onNew={newNote} onImport={importPage} onBook={openBinding} onContinue={() => { void execute(); }} onStop={stop}/>
+      recovering={!!active} failed={!!issue} onNew={newNote} onImport={importPage} onBook={openBinding}
+      reference={matchingSample} chooseReference={chooseReference}
+      onContinue={onePage => { void execute(undefined, false, matchingSample, onePage); }} onStop={stop}/>
       : <>
     <header className="note-intro">
       <svg viewBox="0 0 96 68" width="96" height="68" fill="none" aria-hidden="true">
@@ -158,6 +190,12 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
       </button>)}
     </div>
     <form className="note-composer" onSubmit={e => { e.preventDefault(); submit(); }}>
+      {sample && <div className="lesson-sample">
+        <img src={"data:" + sample.mime_type + ";base64," + sample.base64} alt="风格参考图预览"/>
+        <div><strong>风格参考图</strong><small>借鉴配色、笔触和排版</small></div>
+        <button type="button" disabled={disabled} onClick={chooseReference}>更换</button>
+        <button type="button" disabled={disabled} aria-label="移除风格参考图" onClick={() => setSample(null)}><X size={15}/></button>
+      </div>}
       {(paths.length > 0 || sources.length > 0 || files.length > 0) && <div className="note-attachments" aria-label="本次资料">
         {files.map((file,index) => <span key={file.name+index} className="note-file"><FileText size={18}/><span>{file.name}</span>
           <button type="button" aria-label={"移除 " + file.name} disabled={disabled} onClick={() => setFiles(previous => previous.filter(item => item !== file))}><X size={14}/></button></span>)}
@@ -181,6 +219,8 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
           {menu && <div className="note-add-list">
             <button type="button" onClick={attach}><Paperclip size={17}/>添加本地文件</button>
             <small>可多选 PDF、文档和图片</small>
+            <button type="button" onClick={chooseReference}><ImagePlus size={17}/>{sample ? "更换风格参考图" : "添加风格参考图"}</button>
+            <small>PNG、JPEG 或 WebP，最大 4 MiB</small>
             <button type="button" onClick={addLibrary}><Library size={17}/>从资料库选择</button>
             {!!snapshot?.project.generated_images?.length &&
               <button type="button" onClick={openBinding}><BookOpenText size={17}/>合并成册</button>}
@@ -208,7 +248,7 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
     </form>
     {!progress && !active && <div className="note-starters">
       {ready ? <><p>{attachments > 0 && `已选 ${attachments} 份资料 · `}{book ? `逐页生成 ${count} 张原图，合并为 PDF` : "生成一张原图"}
-            <br/>发送至 ChatGPT 网页图像的内容包括主题、风格{attachments > 0 && "、所选资料名和提取的文字"}</p>
+            <br/>发送至 ChatGPT 网页图像的内容包括主题、风格{attachments > 0 && "、所选资料名和提取的文字"}{sample && "。确认后每页会附上参考图原件"}</p>
           <button type="button" className="web-start" disabled={disabled} onClick={() => submit(true)}
             title="复制本页要求到常用浏览器，生成后再导入下载的原图">从网页逐页导入</button></>
         : examples.map(({ icon: Icon, label, prompt }) =>

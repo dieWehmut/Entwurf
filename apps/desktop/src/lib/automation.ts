@@ -1,8 +1,9 @@
+import type { StyleReference } from "./style-reference";
 import type { WorkspaceClient, WorkspaceSnapshot } from "./workspace";
 export interface AutomationAccess { token: string; base_url: string }
 export type AutomationPhase = "queued" | "preparing" | "submitting" | "generating" | "downloading" | "awaiting_import" | "completed" | "paused" | "failed" | "cancelled";
 export interface AutomationRun {
-  run_id: string; task_id: string; base_version_id: string; prompt_sha256: string;
+  run_id: string; task_id: string; base_version_id: string; prompt_sha256: string; reference_sha256?: string;
   phase: AutomationPhase; reason?: string; sha256?: string; mime_type?: string;
   pre_submit_retryable?: boolean; pre_submit_parked?: boolean; resume_request_id?: string;
   stage?: string; exception_type?: string; exception_types?: string[]; failure_method?: string;
@@ -35,6 +36,11 @@ const reasonLabels: Record<string, string> = {
   download_failed: "图片下载失败，可检查后继续处理。",
   artifact_invalid: "图片文件校验失败，尚未保存到项目。",
   submission_uncertain: "无法确认提示是否已发送，请先查看 ChatGPT，避免重复提交。",
+  invalid_style_reference: "风格图无效，请选择一张不超过 4 MiB 的 PNG、JPEG 或 WebP 图片。",
+  style_reference_unsupported: "此连接还不支持风格图。请更新桌面应用和浏览器扩展，或选择「从网页逐页导入」。",
+  reference_hash_mismatch: "风格图校验不一致，请重新选择同一张图片。",
+  reference_upload_unverified: "未能在图像页确认参考图。请检查任务窗口，或改用逐页导入。",
+  reference_changed: "参考图发生了变化，已暂停本页。请核对网页中的附件。",
   provider_mismatch: "当前连接已变化，请重新连接 ChatGPT 网页的「图像」功能。",
   adapter_restarted: "连接程序已重启，请检查这次运行的状态。",
   cancelled: "观察已停止。",
@@ -90,10 +96,10 @@ export function createAutomationService(access: AutomationAccess) {
     return response.status === 204 ? null : response.json();
   }
   return {
-    status: () => request("/status") as Promise<{ connected: boolean; available: boolean; reason: string; provider?: string; busy?: boolean }>,
+    status: () => request("/status") as Promise<{ connected: boolean; available: boolean; reason: string; provider?: string; busy?: boolean; style_reference?: boolean }>,
     list: (taskId: string) => request(`/runs?task_id=${encodeURIComponent(taskId)}`) as Promise<AutomationRun[]>,
     get: (id: string) => request(`/runs/${encodeURIComponent(id)}`) as Promise<AutomationRun>,
-    start: (run: { run_id: string; task_id: string; base_version_id: string; prompt: string }) => request("/runs", { ...run, expected_provider: "browser" }) as Promise<AutomationRun>,
+    start: (run: { run_id: string; task_id: string; base_version_id: string; prompt: string; style_reference?: StyleReference }) => request("/runs", { ...run, expected_provider: "browser" }) as Promise<AutomationRun>,
     cancel: (id: string) => request(`/runs/${encodeURIComponent(id)}/cancel`, {}) as Promise<AutomationRun>,
     resume: (id: string, body: { request_id: string; task_id: string; base_version_id: string; prompt: string }) => request(`/runs/${encodeURIComponent(id)}/resume-pre-submit`, body) as Promise<AutomationRun>,
     ack: (id: string, body: { sha256: string; image_id: string }) => request(`/runs/${encodeURIComponent(id)}/ack`, body),

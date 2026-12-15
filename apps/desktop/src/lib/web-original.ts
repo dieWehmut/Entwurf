@@ -10,17 +10,17 @@ export function sameStudyTarget(snapshot: WorkspaceSnapshot | null, target: Note
     snapshot.current_version?.id === target.version;
 }
 
-function identify(header: Uint8Array) {
+export function identifyImage(header: Uint8Array): "image/png" | "image/jpeg" | "image/webp" | undefined {
   const prefix = (...values: number[]) => values.every((n, i) => header[i] === n);
   if (prefix(137, 80, 78, 71, 13, 10, 26, 10)) return "image/png";
   if (prefix(255, 216, 255)) return "image/jpeg";
   if (prefix(82, 73, 70, 70) && String.fromCharCode(...header.slice(8, 12)) === "WEBP") return "image/webp";
-  throw new Error("请选择 ChatGPT 网页下载的 PNG、JPEG 或 WebP 原图。");
 }
 
 export async function checkOriginal(file: File) {
   if (!file.size || file.size > maxOriginalBytes) throw new Error("请选择不超过 32 MiB 的非空原图。");
-  const type = identify(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+  const type = identifyImage(new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+  if (!type) throw new Error("请选择 ChatGPT 网页下载的 PNG、JPEG 或 WebP 原图。");
   const declared = file.type === "image/jpg" ? "image/jpeg" : file.type;
   if (declared && declared !== "application/octet-stream" && declared !== type) {
     throw new Error("文件类型与实际内容不符，请重新下载原图。");
@@ -28,7 +28,7 @@ export async function checkOriginal(file: File) {
   return type;
 }
 
-async function digest(data: ArrayBuffer | string) {
+export async function digest(data: ArrayBuffer | string) {
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
   const sum = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(sum), n => n.toString(16).padStart(2, "0")).join("");
@@ -37,13 +37,14 @@ async function digest(data: ArrayBuffer | string) {
 // The user explicitly confirms their own download. This is a local import,
 // never a run in the extension queue and never an ACK on that queue.
 export async function retainWebOriginal(
-  client: WorkspaceClient, target: NoteTarget, page: StudySheet, file: File,
+  client: WorkspaceClient, target: NoteTarget, page: StudySheet, file: File, referenceHash?: string,
 ) {
   if (!page.id || !page.prompt.trim()) throw new Error("本页的出图要求已失效。");
   const mimeType = await checkOriginal(file);
   const raw = await file.arrayBuffer();
   if (raw.byteLength !== file.size) throw new Error("文件读取不完整，请重新选择。");
   const [sha, promptHash] = await Promise.all([digest(raw), digest(page.prompt)]);
+  if (referenceHash === sha) throw new Error("选中了风格参考图，请改选本页在 ChatGPT 下载的原图。");
   // Bind a retry to the same page, even when the preceding save response
   // was lost. A different file cannot silently replace that page.
   const run = manualImagePrefix + await digest(JSON.stringify([target.project, target.task, target.version, page.id, promptHash]));
