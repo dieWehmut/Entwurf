@@ -89,8 +89,13 @@ pub(super) fn pdf(
             height: (page.height().value * 1000.0).ceil() as u32,
             unit: RegionUnit::PdfMillipoints,
         };
-        let extracted = match page.text() {
-            Ok(t) => t.all(),
+        // PDF text coordinates are in unrotated user space. A rectangle at
+        // (0, 0) with the displayed page size can include cropped-out text.
+        let extracted = match page.text().and_then(|text| {
+            let visible = page.boundaries().bounding()?.bounds;
+            Ok(text.inside_rect(visible))
+        }) {
+            Ok(text) => text,
             Err(e) => {
                 diagnostic(ds, "pdf_text_failed", format!("Page {number}: {e}"));
                 String::new()
