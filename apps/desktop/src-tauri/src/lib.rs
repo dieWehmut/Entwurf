@@ -185,7 +185,9 @@ async fn ensure_note_project(app: tauri::AppHandle) -> Result<WorkspaceSnapshot,
             Workspace::create(&root, "快速笔记")
         }
         .map_err(|error| error.to_string())?;
-        let snapshot = workspace.snapshot(None).map_err(|error| error.to_string())?;
+        let snapshot = workspace
+            .snapshot(None)
+            .map_err(|error| error.to_string())?;
         remember(&owner, &snapshot.root)?;
         *state = Some(workspace);
         Ok(snapshot)
@@ -430,6 +432,87 @@ async fn undo_visual_repair(
     })
     .await
 }
+fn pdf_name(header: Option<&str>) -> String {
+    // Accept a basename only. The save dialog, never a webview path, supplies
+    // the destination. The header is URI encoded to preserve non-ASCII titles.
+    let fallback = "学习资料.pdf";
+    header
+        .filter(|s| s.len() <= 1024)
+        .and_then(|s| tauri::Url::parse(&format!("https://localhost/?name={s}")).ok())
+        .and_then(|u| u.query_pairs().next().map(|(_, value)| value.into_owned()))
+        .filter(|s| s.to_ascii_lowercase().ends_with(".pdf") && s.len() > 4)
+        .filter(|s| {
+            !s.chars()
+                .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+        })
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
+#[tauri::command]
+async fn save_study_pdf(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<String>, String> {
+    companion::native_origin(&window)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("未收到 PDF 文件。".into());
+    };
+    if bytes.len() > 256 * 1024 * 1024
+        || !bytes.starts_with(b"%PDF-")
+        || !bytes.trim_ascii_end().ends_with(b"%%EOF")
+    {
+        return Err("PDF 文件无效或过大，请检查原图并分册导出。".into());
+    }
+    let filename = pdf_name(
+        request
+            .headers()
+            .get("x-entwurf-name")
+            .and_then(|h| h.to_str().ok()),
+    );
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter("PDF", &["pdf"])
+            .set_file_name(filename)
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|e| e.to_string())?;
+        if !path
+            .extension()
+            .is_some_and(|v| v.eq_ignore_ascii_case("pdf"))
+        {
+            return Err("请使用 .pdf 文件名保存。".into());
+        }
+        entwurf_core::storage::write_atomic(&path, &bytes).map_err(|e| e.to_string())?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod study_export_tests {
+    use super::pdf_name;
+    #[test]
+    fn proposed_pdf_name_never_selects_a_directory() {
+        assert_eq!(pdf_name(Some("%E5%9C%86%20A.pdf")), "圆 A.pdf");
+        for invalid in [
+            None,
+            Some("..%5Cx.pdf"),
+            Some("C%3A%2Fa.pdf"),
+            Some("test.exe"),
+            Some("bad%00.pdf"),
+        ] {
+            assert_eq!(pdf_name(invalid), "学习资料.pdf");
+        }
+    }
+}
+
 #[tauri::command]
 async fn export_diagnostics(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let picker = app.clone();
@@ -747,6 +830,7 @@ pub fn run() {
             import_ir,
             validate_current,
             undo_visual_repair,
+            save_study_pdf,
             export_diagnostics,
             preview_current,
             export_current,
