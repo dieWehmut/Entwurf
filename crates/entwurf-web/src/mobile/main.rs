@@ -13,6 +13,8 @@ use axum::{
 use projects::Projects;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use session::Devices;
+#[cfg(test)]
 use session::Session;
 use std::{net::Ipv4Addr, path::PathBuf, sync::Arc};
 use tokio::{net::TcpListener, sync::Mutex};
@@ -20,7 +22,7 @@ use tokio::{net::TcpListener, sync::Mutex};
 #[derive(Clone)]
 struct Gateway {
     port: u16,
-    session: Arc<Mutex<Session>>,
+    session: Arc<Mutex<Devices>>,
     projects: Arc<Mutex<Projects>>,
 }
 
@@ -88,8 +90,14 @@ async fn pair(State(gateway): State<Gateway>, Json(input): Json<Pair>) -> Reply 
     ))
 }
 
-async fn disconnect(State(gateway): State<Gateway>) -> StatusCode {
-    *gateway.session.lock().await = Session::Closed;
+async fn disconnect(State(gateway): State<Gateway>, headers: axum::http::HeaderMap) -> StatusCode {
+    if let Some(token) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+    {
+        gateway.session.lock().await.disconnect(token);
+    }
     StatusCode::NO_CONTENT
 }
 
@@ -155,11 +163,12 @@ async fn task_image(
     }
 }
 
-fn router(port: u16, projects: Projects) -> (String, Router) {
-    let (code, session) = Session::start();
+fn router(port: u16, projects: Projects) -> (String, Router, Arc<Mutex<Devices>>) {
+    let (code, session) = Devices::start();
+    let session = Arc::new(Mutex::new(session));
     let gateway = Gateway {
         port,
-        session: Arc::new(Mutex::new(session)),
+        session: Arc::clone(&session),
         projects: Arc::new(Mutex::new(projects)),
     };
     let router = Router::new()
@@ -173,16 +182,44 @@ fn router(port: u16, projects: Projects) -> (String, Router) {
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn_with_state(gateway.clone(), guard))
         .with_state(gateway);
-    (code, router)
+    (code, router, session)
+}
+
+fn announce(code: &str) {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    println!(
+        "Pairing code: {code} (expires in {} seconds) expires_at={}",
+        session::CODE_TTL.as_secs(),
+        (now + session::CODE_TTL).as_secs()
+    );
+}
+
+// Only the private local launcher holds stdin. No mobile route can rotate
+// an invitation, and no phone can request another phone's token.
+fn listen_for_invites(devices: Arc<Mutex<Devices>>) {
+    use std::io::BufRead;
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if line == "pair" {
+                let code = devices.blocking_lock().rotate();
+                announce(&code);
+            }
+        }
+    });
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let mut root = None;
+    let mut pairing_stdin = false;
     let mut port: u16 = 48124;
     while let Some(flag) = args.next() {
         match flag.as_str() {
+            "--pairing-stdin" => pairing_stdin = true,
             "--root" => {
                 root = Some(PathBuf::from(
                     args.next().ok_or("--root needs a directory")?,
@@ -190,7 +227,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--port" => port = args.next().ok_or("--port needs a number")?.parse()?,
             "--help" | "-h" => {
-                println!("entwurf-mobile --root DIR [--port 48124]");
+                println!("entwurf-mobile --root DIR [--port 48124] [--pairing-stdin]");
                 return Ok(());
             }
             _ => return Err("expected --root DIR [--port 48124]".into()),
@@ -203,13 +240,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let projects = Projects::new(root)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let addr = listener.local_addr()?;
-    let (code, router) = router(addr.port(), projects);
+    let (code, router, devices) = router(addr.port(), projects);
     println!("Gateway: http://{addr}");
-    println!(
-        "Pairing code: {code} (expires in {} seconds)",
-        session::CODE_TTL.as_secs()
-    );
+    announce(&code);
     drop(code);
+    if pairing_stdin {
+        listen_for_invites(devices);
+    }
     axum::serve(listener, router)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

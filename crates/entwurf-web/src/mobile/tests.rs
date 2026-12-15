@@ -21,7 +21,7 @@ impl Loopback {
         let projects = Projects::new(dir.path().join("projects")).unwrap();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let (code, app) = router(addr.port(), projects);
+        let (code, app, _) = router(addr.port(), projects);
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {
             base: format!("http://{addr}/v1"),
@@ -573,4 +573,37 @@ async fn image_endpoint_ignores_json_stored_path_and_checks_mime() {
     assert_eq!(response.bytes().await.unwrap().as_ref(), PNG_A);
     assert_eq!(fs::read(&outside).unwrap(), PNG_B);
     rejected(fixture.get(&fixture.plain), StatusCode::FORBIDDEN).await;
+}
+
+#[test]
+fn reissuing_invitation_preserves_existing_phones_and_disconnect_is_scoped() {
+    let (first, mut devices) = Devices::start();
+    let second = devices.rotate();
+    assert_ne!(first, second);
+    assert!(devices.pair(&first).is_none());
+    let a = devices.pair(&second).unwrap();
+    assert!(devices.pair(&second).is_none());
+    let third = devices.rotate();
+    assert!(devices.accepts(&a));
+    let b = devices.pair(&third).unwrap();
+    assert!(devices.accepts(&b));
+    devices.disconnect(&a);
+    assert!(!devices.accepts(&a));
+    assert!(devices.accepts(&b));
+}
+
+#[test]
+fn exhausted_invitation_can_be_rotated_without_locking_out_paired_devices() {
+    let (code, mut devices) = Devices::start();
+    let phone = devices.pair(&code).unwrap();
+    let next = devices.rotate();
+    for _ in 0..5 {
+        assert!(devices.pair("000000").is_none());
+    }
+    assert!(devices.pair(&next).is_none());
+    assert!(devices.accepts(&phone));
+    let replacement = devices.rotate();
+    let second = devices.pair(&replacement).unwrap();
+    assert!(devices.accepts(&phone));
+    assert!(devices.accepts(&second));
 }
