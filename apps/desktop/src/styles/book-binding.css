@@ -107,3 +107,9 @@
   .study-review-bar { flex-wrap: wrap; }
   .study-review-bar .study-turn > strong { display: none; }
 }
+
+.study-pdf .study-cancel {
+  border: 1px solid var(--border); background: transparent; border-radius: 24px;
+  color: var(--text); min-height: 36px; padding: 6px 12px; font: inherit;
+}
+.study-pdf .study-cancel:hover { background: var(--bg-soft); }

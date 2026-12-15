@@ -229,6 +229,7 @@ test("手动导入保留两份本地原图，可跨任务合订、调序并验�
   await expect(dialog.getByRole("img", { name: "生成的笔记图片" })).toBeVisible();
   await page.screenshot({ animations: "disabled", path: testInfo.outputPath("selection.png") });
   await button("下一步").click();
+  await expect(page.getByLabel("连续页码")).toBeChecked();
   const first = page.getByLabel("第 1 页书签");
   await expect(first).toHaveValue("示例乙");
   await button("上移第 2 页").click();
@@ -245,6 +246,7 @@ test("手动导入保留两份本地原图，可跨任务合订、调序并验�
   const result = await download;
   expect(result.suggestedFilename()).toBe("合订本.pdf");
   const { PDFDocument, PDFDict, PDFHexString, PDFName } = await import("pdf-lib");
+  await result.saveAs(testInfo.outputPath("bound.pdf"));
   const pdf = await PDFDocument.load(await readFile((await result.path())!));
   expect(pdf.getPageCount()).toBe(2);
   const outline = pdf.catalog.lookup(PDFName.of("Outlines"), PDFDict);

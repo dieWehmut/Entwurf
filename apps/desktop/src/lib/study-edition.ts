@@ -136,7 +136,7 @@ export function planStudyEdition(input: StudyPlan): StudySheet[] {
     const n = index + 1;
     const focus = format === "mind-map" ? "将核心知识组织成一幅完整的思维导图。" :
       focusOf(format, index, total, sources.length >= total || (sources.length > 1 && !page.title.includes(" · ")));
-    const paper = format === "mind-map" ? "" : "全册 " + total + " 页，只绘制第 " + n + " 页，页脚标 " + n + " / " + total + "。独立成页，不拼图，不画纸张边框或桌面。";
+    const paper = format === "mind-map" ? "" : "全册 " + total + " 页，只绘制第 " + n + " 页。分册进度 " + n + " / " + total + " 仅用于定位，不要把页码写进图中。保留资料中的专题编号。独立成页，不拼图，不画纸张边框或桌面。";
     const prompt = [
       "请直接生成一张完整的简体中文学习图片。只输出这一张清晰原图。",
       directions[format], paper, focus,
@@ -169,21 +169,26 @@ export async function studyPdf(title: string, pages: StudyImage[]): Promise<Blob
 }
 
 // Read and validate only one source at a time, including during multi-task exports.
-export async function assembleBook(title: string, count: number, read: (index: number) => Promise<StudyImage>): Promise<Blob> {
+export async function assembleBook(title: string, count: number, read: (index: number) => Promise<StudyImage>,
+  options: { numberPages?: boolean; signal?: AbortSignal } = {},
+): Promise<Blob> {
   if (!Number.isSafeInteger(count) || count < 1 || count > maxBookPages) {
     throw new Error("请选择 1 至 " + maxBookPages + " 张已保存的原图。");
   }
   let totalBytes = 0;
-  const { PDFDocument, PageSizes, PDFName, PDFHexString } = await import("pdf-lib");
+  const { PDFDocument, PageSizes, PDFName, PDFHexString, StandardFonts, grayscale } = await import("pdf-lib");
   const doc = await PDFDocument.create();
   doc.setTitle(short(title, 128) || "学习资料", { showInWindowTitleBar: true });
   doc.setCreator("Entwurf");
   doc.setLanguage("zh-CN");
+  const numbers = options.numberPages ? await doc.embedFont(StandardFonts.Helvetica) : null;
   const context = doc.context;
   const root = context.nextRef();
   const bookmarks = Array.from({ length: count }, () => context.nextRef());
   for (let i = 0; i < count; i++) {
+    options.signal?.throwIfAborted();
     const source = await read(i);
+    options.signal?.throwIfAborted();
     totalBytes += source.bytes.byteLength;
     if (totalBytes > maxBookBytes) throw new Error("图片总量超过 160 MiB，请分册导出。");
     const { bytes, mimeType, width, height } = source;
@@ -215,9 +220,17 @@ export async function assembleBook(title: string, count: number, read: (index: n
     if (image.width !== width || image.height !== height) throw invalid();
     const [w, h] = width > height ? [PageSizes.A4[1], PageSizes.A4[0]] : PageSizes.A4;
     const page = doc.addPage([w, h]);
-    const size = image.scaleToFit(w, h);
+    // Preserve the complete image and leave 8 mm for print. Optional
+    // continuous numbers live in a larger PDF margin, outside the artwork.
+    const gutter = 8 * 72 / 25.4;
+    const size = image.scaleToFit(w - 2 * gutter, h - 2 * (numbers ? 32 : gutter));
     page.drawImage(image, { x: (w - size.width) / 2, y: (h - size.height) / 2, ...size });
     await image.embed();
+    if (numbers) {
+      const label = (i + 1) + " / " + count;
+      page.drawText(label, { x: (w - numbers.widthOfTextAtSize(label, 9)) / 2, y: 16,
+        size: 9, font: numbers, color: grayscale(0.32) });
+    }
     context.assign(bookmarks[i], context.obj({
       Title: PDFHexString.fromText(short(source.title, 100) || "第 " + (i + 1) + " 页"),
       Parent: root, Dest: [page.ref, "Fit"],
@@ -228,6 +241,7 @@ export async function assembleBook(title: string, count: number, read: (index: n
   context.assign(root, context.obj({
     Type: "Outlines", First: bookmarks[0], Last: bookmarks[bookmarks.length - 1], Count: count,
   }));
+  options.signal?.throwIfAborted();
   doc.catalog.set(PDFName.of("Outlines"), root);
   const bytes = await doc.save();
   return new Blob([bytes.slice()], { type: "application/pdf" });

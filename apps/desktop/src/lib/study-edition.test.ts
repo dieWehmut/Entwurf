@@ -112,7 +112,7 @@ describe("study editions", () => {
       reads.push(index);
       busy = false;
       return { ...pixel, title: "专题 " + (index + 1) };
-    });
+    }, { numberPages: true });
     expect(reads).toEqual(Array.from({ length: 44 }, (_, i) => i));
     const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
       const reader = new FileReader();
@@ -125,6 +125,16 @@ describe("study editions", () => {
     const outline = pdf.catalog.lookup(PDFName.of("Outlines"), PDFDict);
     expect(outline.lookup(PDFName.of("Count"), PDFNumber).asNumber()).toBe(44);
     expect(outline.lookup(PDFName.of("Last"), PDFDict).lookup(PDFName.of("Title"), PDFHexString).decodeText()).toBe("专题 44");
+  });
+  it("cancels between sheets without reading or writing subsequent pages", async () => {
+    const controller = new AbortController();
+    const seen: number[] = [];
+    await expect(assembleBook("测试", 44, async index => {
+      seen.push(index);
+      if (index === 1) controller.abort();
+      return pixel;
+    }, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(seen).toEqual([0, 1]);
   });
   it("rejects missing, mislabeled, corrupted and mismatched originals without skipping pages", async () => {
     await expect(studyPdf("空", [])).rejects.toThrow("原图");

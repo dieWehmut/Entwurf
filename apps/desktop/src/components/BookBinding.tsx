@@ -30,6 +30,7 @@ export function BookBinding({ client, snapshot, onClose }: Props) {
   const [title, setTitle] = useState(snapshot.project.name);
   const [sort, setSort] = useState(false);
   const [query, setQuery] = useState("");
+  const [numberPages, setNumberPages] = useState(true);
   const [previous, setPrevious] = useState(false);
   const [peek, setPeek] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,6 +56,10 @@ export function BookBinding({ client, snapshot, onClose }: Props) {
   useEffect(() => { if (list.current) list.current.scrollTop = 0; setPeek(""); }, [sort, query, previous]);
   function choose(group: BookPage[]) {
     setSelected(current => toggleBookPages(current, group));
+  }
+  function showPrevious(value: boolean) {
+    if (!value) setSelected(items => items.filter(id => byId.get(id)?.current));
+    setPrevious(value);
   }
   function preview(page: BookPage) {
     const { image, title } = page;
@@ -87,11 +92,13 @@ export function BookBinding({ client, snapshot, onClose }: Props) {
             onChange={e => setQuery(e.target.value)}/>}
       </div>
       <div className="binding-options">
-        {sort ? <span>书签只用于本次 PDF，不修改原任务。</span> :
+        {sort ? <><span>书签只用于本次 PDF。</span>
+          <label><input type="checkbox" disabled={busy} checked={numberPages}
+            onChange={e => setNumberPages(e.currentTarget.checked)}/>连续页码</label></> :
           <><button type="button" disabled={!shown.length} onClick={() => choose(shown)}>
-            {shown.length > 0 && shown.every(p => selected.includes(p.image.id)) ? "取消全选" : "全选当前列表"}</button>
+            {shown.length > 0 && shown.every(p => selected.includes(p.image.id)) ? "取消全选" : shown.some(p => !p.current) ? "全选（含旧版）" : "全选当前列表"}</button>
             {hasHistory && <label><input type="checkbox" checked={previous}
-              onChange={e => setPrevious(e.target.checked)}/>显示旧版本</label>}</>}
+              onChange={e => showPrevious(e.target.checked)}/>显示旧版本</label>}</>}
       </div>
       <div ref={list} className="binding-list">
         {sort ? entries.map((page, i) => {
@@ -132,7 +139,7 @@ export function BookBinding({ client, snapshot, onClose }: Props) {
                 return <div key={image.id}>
                   <div className="binding-row">
                     <button type="button" className="binding-select" role="checkbox" aria-checked={checked}
-                      aria-label={title} onClick={() => choose([page])}>
+                      aria-label={page.current ? title : title + " · 旧版本"} onClick={() => choose([page])}>
                       <i>{checked && <Check size={15}/>}</i>
                       <span>{title}<small>{!page.current && "旧版本 · "}{savedDate(page.savedAt)} · {image.width} × {image.height}
                         {image.run_id.startsWith(manualImagePrefix) && " · 手动导入"}</small></span>
@@ -149,8 +156,8 @@ export function BookBinding({ client, snapshot, onClose }: Props) {
       {notice && <p role="alert">{notice}</p>}
       <footer>
         <span role="status">已选 {entries.length} 页{historic > 0 && "（含 " + historic + " 页旧版）"} · {(size / 1024 / 1024).toFixed(1)} MiB</span>
-        {sort ? <StudyPdfButton key={JSON.stringify([title, entries.map(p => [p.image.id, p.title])])} client={client} title={title.trim() || snapshot.project.name} pages={entries}
-          disabled={!!notice} onBusy={setBusy} label="导出 PDF"/> :
+        {sort ? <StudyPdfButton key={JSON.stringify([title, numberPages, entries.map(p => [p.image.id, p.title])])} client={client} title={title.trim() || snapshot.project.name} pages={entries}
+          disabled={!!notice} numberPages={numberPages} onBusy={setBusy} label="导出 PDF"/> :
           <button className="binding-next" type="button" disabled={!entries.length || !!notice} onClick={() => setSort(true)}>下一步</button>}
       </footer>
     </div>
