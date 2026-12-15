@@ -704,51 +704,210 @@ async fn open_export(
     .await
     .map(|_| ())
 }
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-async fn import_generated_image(
-    app: tauri::AppHandle,
+const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ImageMetadata {
     task_id: String,
     base_version_id: String,
     run_id: String,
     prompt_sha256: String,
-    bytes: Vec<u8>,
     expected_sha256: String,
     mime_type: String,
+}
+
+fn valid_image_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn image_metadata(header: &str) -> Result<ImageMetadata, String> {
+    const INVALID: &str = "图片的任务、版本、校验值或格式无效。";
+    if header.len() > 1024 || !header.starts_with('{') {
+        return Err(INVALID.into());
+    }
+    let data: ImageMetadata = serde_json::from_str(header).map_err(|_| INVALID)?;
+    let valid_hash = |hash: &str| {
+        hash.len() == 64
+            && hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    if !valid_image_id(&data.task_id)
+        || !valid_image_id(&data.base_version_id)
+        || !valid_image_id(&data.run_id)
+        || !valid_hash(&data.prompt_sha256)
+        || !valid_hash(&data.expected_sha256)
+        || !matches!(
+            data.mime_type.as_str(),
+            "image/png" | "image/jpeg" | "image/webp"
+        )
+    {
+        return Err(INVALID.into());
+    }
+    Ok(data)
+}
+
+#[tauri::command]
+async fn import_generated_image(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<WorkspaceSnapshot, String> {
+    companion::native_origin(&window)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("未收到图片二进制数据。".into());
+    };
+    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+        return Err("图片不能为空，也不能超过 32 MiB。".into());
+    }
+    let headers = request.headers().get_all("x-entwurf-image");
+    let mut values = headers.iter();
+    let header = values.next().and_then(|value| value.to_str().ok());
+    let (Some(header), None) = (header, values.next()) else {
+        return Err("未收到唯一的图片信息。".into());
+    };
+    let data = image_metadata(header)?;
+    let bytes = bytes.clone();
     workspace_call(app, move |ws| {
         ws.import_generated_image(
-            &task_id,
-            &base_version_id,
-            &run_id,
-            &prompt_sha256,
+            &data.task_id,
+            &data.base_version_id,
+            &data.run_id,
+            &data.prompt_sha256,
             &bytes,
-            &expected_sha256,
-            &mime_type,
+            &data.expected_sha256,
+            &data.mime_type,
         )
     })
     .await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ImageLookup {
+    task_id: String,
+    image_id: String,
+}
+
+fn image_lookup(body: &serde_json::Value) -> Result<ImageLookup, String> {
+    const INVALID: &str = "图片标识无效。";
+    if !body.is_object() {
+        return Err(INVALID.into());
+    }
+    let lookup: ImageLookup = serde::Deserialize::deserialize(body).map_err(|_| INVALID)?;
+    if !valid_image_id(&lookup.task_id) || !valid_image_id(&lookup.image_id) {
+        return Err(INVALID.into());
+    }
+    Ok(lookup)
+}
+
+// Core already validated this project-owned, content-addressed path. Bound the
+// second read and check its digest in case the file changed between reads.
+fn read_retained_image(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let info = file.metadata().map_err(|e| e.to_string())?;
+    if !info.is_file() || !(1..=MAX_IMAGE_BYTES as u64).contains(&info.len()) {
+        return Err("图片不能为空，也不能超过 32 MiB。".into());
+    }
+    let mut bytes = Vec::with_capacity(info.len() as usize);
+    file.take(info.len() + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 != info.len()
+        || path.file_name().and_then(|name| name.to_str())
+            != Some(entwurf_core::ingest::hash_bytes(&bytes).as_str())
+    {
+        return Err("已保存图片发生变化，校验未通过。".into());
+    }
+    Ok(bytes)
+}
+
 #[tauri::command]
 async fn generated_image_bytes(
     app: tauri::AppHandle,
-    task_id: String,
-    image_id: String,
-) -> Result<Vec<u8>, String> {
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    companion::native_origin(&window)?;
+    let tauri::ipc::InvokeBody::Json(body) = request.body() else {
+        return Err("图片标识无效。".into());
+    };
+    let lookup = image_lookup(body)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let state = state.lock().map_err(|e| e.to_string())?;
         let path = state
             .as_ref()
             .ok_or("no project is open")?
-            .generated_image_path(&task_id, &image_id)
+            .generated_image_path(&lookup.task_id, &lookup.image_id)
             .map_err(|e| e.to_string())?;
-        std::fs::read(path).map_err(|e| e.to_string())
+        read_retained_image(&path).map(tauri::ipc::Response::new)
     })
     .await
     .map_err(|e| e.to_string())?
 }
+
+#[cfg(test)]
+mod native_asset_tests {
+    use super::{image_lookup, image_metadata, read_retained_image, MAX_IMAGE_BYTES};
+    use serde_json::json;
+
+    #[test]
+    fn import_metadata_allows_only_the_declared_fields_and_values() {
+        let valid = json!({
+            "taskId": "t-1", "baseVersionId": "v_2", "runId": format!("web-manual-{}", "a".repeat(64)),
+            "promptSha256": "0".repeat(64), "expectedSha256": "f".repeat(64), "mimeType": "image/png"
+        });
+        assert!(image_metadata(&valid.to_string()).is_ok());
+        for (key, value) in [
+            ("taskId", "../other"),
+            ("runId", "invalid\nheader"),
+            ("promptSha256", "x"),
+            ("mimeType", "image/svg+xml"),
+            ("path", "/ignored"),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[key] = json!(value);
+            assert!(image_metadata(&invalid.to_string()).is_err());
+        }
+        assert!(image_metadata(&format!("{valid}{}", " ".repeat(1024))).is_err());
+    }
+
+    #[test]
+    fn lookup_accepts_only_the_two_ids() {
+        assert!(image_lookup(&json!({"taskId":"t","imageId":"i"})).is_ok());
+        for invalid in [
+            json!(["t", "i"]),
+            json!({"taskId":"t","imageId":"i","path":"elsewhere"}),
+            json!({"taskId":"t","imageId":"../i"}),
+            json!({"taskId":"t","imageId":"x".repeat(129)}),
+        ] {
+            assert!(image_lookup(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn bounded_read_rechecks_the_content_after_core_validation() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = b"original";
+        let path = temp.path().join(entwurf_core::ingest::hash_bytes(data));
+        std::fs::write(&path, data).unwrap();
+        assert_eq!(read_retained_image(&path).unwrap(), data);
+        std::fs::write(&path, b"changed!").unwrap();
+        assert!(read_retained_image(&path).is_err());
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(MAX_IMAGE_BYTES as u64 + 1)
+            .unwrap();
+        assert!(read_retained_image(&path).is_err());
+    }
+}
+
 #[tauri::command]
 async fn automation_access(
     app: tauri::AppHandle,

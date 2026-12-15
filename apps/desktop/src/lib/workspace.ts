@@ -76,10 +76,50 @@ export interface WorkspaceClient {
   projects?(): Promise<{ root: string; name: string; id: string }[]>;
   call<K extends keyof Commands>(command: K, args: Commands[K][0]): Promise<Commands[K][1]>;
 }
+
+const maxImageBytes = 32 * 1024 * 1024;
+const imageIdValid = (id: string) => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+const imageHashValid = (hash: string) => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash);
+
+function nativeImageBytes(bytes: number[] | Uint8Array): Uint8Array {
+  if (!(bytes instanceof Uint8Array || Array.isArray(bytes)) || !bytes.length || bytes.length > maxImageBytes) {
+    throw new Error("图片不能为空，也不能超过 32 MiB。");
+  }
+  if (bytes instanceof Uint8Array) {
+    return bytes.buffer instanceof ArrayBuffer ? bytes : new Uint8Array(bytes);
+  }
+  // Validate the legacy array before conversion, which would silently wrap out-of-range values.
+  for (const byte of bytes) {
+    if (!Number.isInteger(byte) || byte < 0 || byte > 255) throw new Error("图片字节无效。");
+  }
+  return new Uint8Array(bytes);
+}
+
+async function nativeCall<K extends keyof Commands>(command: K, args: Commands[K][0]): Promise<Commands[K][1]> {
+  if (command === "import_generated_image") {
+    const { taskId, baseVersionId, runId, promptSha256, expectedSha256, mimeType, bytes } = args as Commands["import_generated_image"][0];
+    if (![taskId, baseVersionId, runId].every(imageIdValid) || ![promptSha256, expectedSha256].every(imageHashValid)
+      || !["image/png", "image/jpeg", "image/webp"].includes(mimeType)) {
+      throw new Error("图片的任务、版本、校验值或格式无效。");
+    }
+    // Tauri treats a top-level typed array as raw IPC. Never spread caller fields into headers.
+    const metadata = JSON.stringify({ taskId, baseVersionId, runId, promptSha256, expectedSha256, mimeType });
+    return invoke(command, nativeImageBytes(bytes), { headers: { "x-entwurf-image": metadata } });
+  }
+  if (command === "generated_image_bytes") {
+    const { taskId, imageId } = args as Commands["generated_image_bytes"][0];
+    if (!imageIdValid(taskId) || !imageIdValid(imageId)) throw new Error("图片标识无效。");
+    const buffer = await invoke<ArrayBuffer>(command, { taskId, imageId });
+    if (!(buffer instanceof ArrayBuffer)) throw new Error("未收到图片二进制数据。");
+    return nativeImageBytes(new Uint8Array(buffer));
+  }
+  return invoke(command, args);
+}
+
 export const nativeClient: WorkspaceClient = {
   available: isTauri(),
   runtime: "native",
-  call: (command, args) => invoke(command, args),
+  call: nativeCall,
 };
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error);
