@@ -1,5 +1,6 @@
 //! Shared origin-bound automation coordination. No workspace or filesystem RPC.
 mod router;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -13,6 +14,7 @@ use std::{
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 pub const MAX_ARTIFACT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_STYLE_REFERENCE_BYTES: usize = 4 * 1024 * 1024;
 const DATABASE_SCHEMA_VERSION: u32 = 2;
 type Result<T> = std::result::Result<T, AutomationError>;
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +39,7 @@ struct Peer {
     sender: mpsc::Sender<Value>,
     parked_runs: BTreeSet<String>,
     retryable_runs: BTreeSet<String>,
+    style_reference_v1: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Database {
@@ -72,6 +75,8 @@ pub struct RunView {
     pub task_id: String,
     pub base_version_id: String,
     pub prompt_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_sha256: Option<String>,
     pub phase: String,
     pub reason: Option<String>,
     pub sha256: Option<String>,
@@ -97,6 +102,7 @@ pub struct PairingInfo {
     pub websocket_url: String,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct StartRun {
     #[serde(default)]
     expected_provider: Option<String>,
@@ -104,6 +110,21 @@ pub(crate) struct StartRun {
     task_id: String,
     base_version_id: String,
     prompt: String,
+    #[serde(default, deserialize_with = "present_value")]
+    style_reference: Option<Value>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StyleReference {
+    sha256: String,
+    mime_type: String,
+    base64: String,
+}
+fn present_value<'de, D>(deserializer: D) -> std::result::Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Value::deserialize(deserializer)?))
 }
 #[derive(Deserialize)]
 pub(crate) struct ResumeRun {
@@ -164,6 +185,61 @@ fn current_view(inner: &Inner, run: &StoredRun) -> RunView {
 }
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xffu8, 0xd8u8, 0xffu8]) {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12
+        && bytes.starts_with(b"RIFF")
+        && bytes.get(8..12) == Some(&b"WEBP"[..])
+    {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+fn validate_style_reference(value: Value) -> Result<StyleReference> {
+    let reference: StyleReference =
+        serde_json::from_value(value).map_err(|_| AutomationError("invalid_style_reference"))?;
+    if !valid_sha256(&reference.sha256)
+        || !matches!(
+            reference.mime_type.as_str(),
+            "image/png" | "image/jpeg" | "image/webp"
+        )
+        || reference.base64.is_empty()
+        || reference.base64.len() > MAX_STYLE_REFERENCE_BYTES.div_ceil(3) * 4
+    {
+        return Err(AutomationError("invalid_style_reference"));
+    }
+    let bytes = STANDARD
+        .decode(&reference.base64)
+        .map_err(|_| AutomationError("invalid_style_reference"))?;
+    if bytes.is_empty()
+        || bytes.len() > MAX_STYLE_REFERENCE_BYTES
+        || STANDARD.encode(&bytes) != reference.base64
+        || sniff_image_mime(&bytes) != Some(reference.mime_type.as_str())
+    {
+        return Err(AutomationError("invalid_style_reference"));
+    }
+    if hash(&bytes) != reference.sha256 {
+        return Err(AutomationError("reference_hash_mismatch"));
+    }
+    Ok(reference)
+}
+fn style_reference_capable(inner: &Inner) -> bool {
+    inner.database.provider == "browser"
+        && inner
+            .peer
+            .as_ref()
+            .is_some_and(|peer| peer.style_reference_v1)
 }
 fn equal_token(left: &str, right: &str) -> bool {
     let a = Sha256::digest(left.as_bytes());
@@ -407,9 +483,17 @@ impl AutomationState {
     }
     pub fn status(&self) -> Result<Value> {
         let i = self.lock()?;
-        Ok(
-            json!({"connected":i.peer.is_some(),"available":i.peer.is_some() && i.available,"reason":i.reason,"provider":i.database.provider,"busy":i.database.runs.values().any(|run| occupies_execution_slot(&i,run))}),
-        )
+        let mut status = json!({
+            "connected": i.peer.is_some(),
+            "available": i.peer.is_some() && i.available,
+            "reason": i.reason,
+            "provider": i.database.provider,
+            "busy": i.database.runs.values().any(|run| occupies_execution_slot(&i, run))
+        });
+        if style_reference_capable(&i) {
+            status["style_reference"] = Value::Bool(true);
+        }
+        Ok(status)
     }
     fn list(&self, owner: &str, task: Option<&str>) -> Result<Vec<RunView>> {
         let inner = self.lock()?;
@@ -441,6 +525,13 @@ impl AutomationState {
             return Err(AutomationError("invalid_run"));
         }
         let prompt_sha256 = hash(request.prompt.as_bytes());
+        let style_reference = request
+            .style_reference
+            .map(validate_style_reference)
+            .transpose()?;
+        let reference_sha256 = style_reference
+            .as_ref()
+            .map(|reference| reference.sha256.clone());
         let mut i = self.lock()?;
         if let Some(old) = i.database.runs.get(&request.run_id) {
             if old.owner != owner {
@@ -452,10 +543,20 @@ impl AutomationState {
             {
                 return Err(AutomationError("run_conflict"));
             }
+            if old.view.reference_sha256 != reference_sha256 {
+                return Err(AutomationError("reference_changed"));
+            }
             return Ok((false, current_view(&i, old)));
         }
         // Check under the same lock as dispatch. A provider change after the
         // status probe must never redirect material to another adapter.
+        if style_reference.is_some()
+            && (i.database.provider != "browser"
+                || request.expected_provider.as_deref() != Some("browser")
+                || !style_reference_capable(&i))
+        {
+            return Err(AutomationError("style_reference_unsupported"));
+        }
         if request
             .expected_provider
             .as_ref()
@@ -481,6 +582,7 @@ impl AutomationState {
             task_id: request.task_id,
             base_version_id: request.base_version_id,
             prompt_sha256,
+            reference_sha256,
             phase: "queued".into(),
             reason: None,
             sha256: None,
@@ -505,7 +607,15 @@ impl AutomationState {
             },
         );
         self.commit(&mut i, database)?;
-        let start = json!({"type":"start","run":{"run_id":view.run_id,"task_id":view.task_id,"base_version_id":view.base_version_id,"prompt":request.prompt,"prompt_sha256":view.prompt_sha256}});
+        let mut start = json!({"type":"start","run":{"run_id":view.run_id,"task_id":view.task_id,"base_version_id":view.base_version_id,"prompt":request.prompt,"prompt_sha256":view.prompt_sha256}});
+        // Retain only the digest. No reference bytes in durable or reconnect state.
+        if let Some(reference) = style_reference {
+            start["run"]["reference_sha256"] = Value::String(reference.sha256.clone());
+            let field = &mut start["run"]["style_reference"];
+            field["sha256"] = Value::String(reference.sha256);
+            field["mime_type"] = Value::String(reference.mime_type);
+            field["base64"] = Value::String(reference.base64);
+        }
         if i.peer.as_ref().unwrap().sender.try_send(start).is_err() {
             view.phase = "paused".into();
             view.reason = Some("extension_disconnected".into());
@@ -542,6 +652,9 @@ impl AutomationState {
             || old.view.prompt_sha256 != hash(request.prompt.as_bytes())
         {
             return Err(AutomationError("run_conflict"));
+        }
+        if old.view.reference_sha256.is_some() {
+            return Err(AutomationError("resume_not_allowed"));
         }
         // Consumed requests never retransmit, including after cancellation or restart.
         if old.resume_requests.contains(&request.request_id) {

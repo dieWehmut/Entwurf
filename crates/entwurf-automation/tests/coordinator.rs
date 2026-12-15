@@ -392,6 +392,178 @@ fn separate_start(id: &str) -> Value {
     json!({"run_id":id,"task_id":"task-new","base_version_id":"version-new","prompt":"A separate fixture image."})
 }
 
+fn style_reference_payload(bytes: &[u8]) -> Value {
+    json!({
+        "sha256": format!("{:x}", Sha256::digest(bytes)),
+        "mime_type": "image/png",
+        "base64": STANDARD.encode(bytes),
+    })
+}
+
+fn style_reference_start(bytes: &[u8]) -> Value {
+    let mut request = start_request();
+    request["expected_provider"] = json!("browser");
+    request["style_reference"] = style_reference_payload(bytes);
+    request
+}
+
+async fn style_reference_ready(f: &Fixture) -> Socket {
+    let mut socket = f.socket().await;
+    socket
+        .send(Message::Text(
+            json!({
+                "type":"authenticate",
+                "token":f.state.pairing_info().extension_token,
+                "style_reference_v1":true
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(read(&mut socket).await["type"], "authenticated");
+    socket
+        .send(Message::Text(
+            json!({"type":"probe","available":true,"reason":"composer_detected"})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    for _ in 0..100 {
+        let status = f
+            .http("GET", "/api/automation/status", &f.token, json!(null))
+            .await
+            .1;
+        if status["available"] == true && status["style_reference"] == true {
+            return socket;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("style reference browser did not become ready")
+}
+
+async fn post_start(f: &Fixture, body: Value) -> (StatusCode, Value) {
+    f.http("POST", "/api/automation/runs", &f.token, body).await
+}
+const STYLE_PNG: &[u8] = include_bytes!("../../../fixtures/public/ingestion/bilingual.png");
+
+#[tokio::test]
+async fn style_reference_requires_capable_browser_and_matching_provider() {
+    let old = Fixture::new().await;
+    let _legacy = old.ready().await;
+    assert!(old.state.status().unwrap().get("style_reference").is_none());
+    let request = style_reference_start(STYLE_PNG);
+    assert_eq!(
+        post_start(&old, request.clone()).await.1["error"],
+        "style_reference_unsupported"
+    );
+    let native = Fixture::new().await;
+    let _other = native_ready(&native).await;
+    assert_eq!(
+        post_start(&native, request.clone()).await.1["error"],
+        "style_reference_unsupported"
+    );
+    let f = Fixture::new().await;
+    let mut extension = style_reference_ready(&f).await;
+    for value in [json!(null), json!("windows")] {
+        let mut wrong = request.clone();
+        wrong["expected_provider"] = value;
+        assert_eq!(
+            post_start(&f, wrong).await.1["error"],
+            "style_reference_unsupported"
+        );
+    }
+    assert_eq!(
+        post_start(&f, start_request()).await.0,
+        StatusCode::ACCEPTED
+    );
+    let forwarded = read(&mut extension).await;
+    assert!(forwarded["run"].get("style_reference").is_none());
+    assert!(forwarded["run"].get("reference_sha256").is_none());
+}
+
+#[tokio::test]
+async fn style_reference_rejects_malformed_payloads_before_dispatch() {
+    let f = Fixture::new().await;
+    let mut socket = style_reference_ready(&f).await;
+    let request = style_reference_start(STYLE_PNG);
+    for (field, value) in [
+        ("extra", json!("not allowed")),
+        ("sha256", json!("ABC")),
+        ("mime_type", json!("image/jpeg")),
+        ("base64", json!("data:image/png;base64,AA==")),
+        ("base64", json!("")),
+        ("base64", json!(STANDARD.encode(b"not an image"))),
+        (
+            "base64",
+            json!(STANDARD.encode(vec![1u8; 4 * 1024 * 1024 + 1])),
+        ),
+    ] {
+        let mut bad = request.clone();
+        bad["style_reference"][field] = value;
+        assert_eq!(
+            post_start(&f, bad).await.1["error"],
+            "invalid_style_reference"
+        );
+    }
+    let mut missing = request.clone();
+    missing["style_reference"] = Value::Null;
+    assert_eq!(
+        post_start(&f, missing).await.1["error"],
+        "invalid_style_reference"
+    );
+    let mut mismatch = request;
+    mismatch["style_reference"]["sha256"] = json!("0".repeat(64));
+    assert_eq!(
+        post_start(&f, mismatch).await.1["error"],
+        "reference_hash_mismatch"
+    );
+    assert_eq!(f.state.status().unwrap()["busy"], false);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), socket.next())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn style_reference_is_forwarded_once_only_the_digest_persists() {
+    let f = Fixture::new().await;
+    let mut socket = style_reference_ready(&f).await;
+    // Transport-size fixture. Full raster decoding is checked by the UI.
+    let mut bytes = STYLE_PNG.to_vec();
+    bytes.resize(2 * 1024 * 1024, 0);
+    let request = style_reference_start(&bytes);
+    let payload = &request["style_reference"];
+    let (status, view) = post_start(&f, request.clone()).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(view["reference_sha256"], payload["sha256"]);
+    assert!(view.get("style_reference").is_none());
+    let command = read(&mut socket).await;
+    assert_eq!(command["type"], "start");
+    assert_eq!(command["run"]["reference_sha256"], payload["sha256"]);
+    assert!(command["run"]["style_reference"] == *payload);
+    let database = std::fs::read_to_string(f.dir.path().join("automation.json")).unwrap();
+    assert!(
+        !database.contains("base64")
+            && !database.contains(&payload["base64"].as_str().unwrap()[..64])
+    );
+    assert!(database.contains(payload["sha256"].as_str().unwrap()));
+    assert_eq!(post_start(&f, request.clone()).await.0, StatusCode::OK);
+    for changed in [start_request(), style_reference_start(STYLE_PNG)] {
+        assert_eq!(
+            post_start(&f, changed).await.1["error"],
+            "reference_changed"
+        );
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), socket.next())
+            .await
+            .is_err()
+    );
+}
+
 #[tokio::test]
 async fn web_study_request_cannot_be_sent_to_the_native_peer() {
     let f = Fixture::new().await;

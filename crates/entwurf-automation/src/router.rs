@@ -11,14 +11,19 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use std::time::Duration;
+
+const START_BODY_LIMIT: usize = 6 * 1024 * 1024;
 
 pub(super) fn router(state: AutomationState) -> Router {
     Router::new()
         .route("/api/automation/status", get(status))
-        .route("/api/automation/runs", get(list).post(start))
+        .route("/api/automation/runs", get(list))
+        .route(
+            "/api/automation/runs",
+            post(start).layer(DefaultBodyLimit::max(START_BODY_LIMIT)),
+        )
         .route("/api/automation/runs/{id}", get(run))
         .route("/api/automation/runs/{id}/cancel", post(cancel))
         .route(
@@ -44,7 +49,9 @@ impl IntoResponse for AutomationError {
             | "provider_mismatch"
             | "automation_unavailable"
             | "invalid_acknowledgement"
-            | "run_completed" => StatusCode::CONFLICT,
+            | "run_completed"
+            | "style_reference_unsupported"
+            | "reference_changed" => StatusCode::CONFLICT,
             "resume_not_allowed" | "resume_limit_reached" => StatusCode::CONFLICT,
             "automation_storage_failed" | "artifact_invalid" => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::BAD_REQUEST,
@@ -275,6 +282,11 @@ async fn session_active(state: AutomationState, mut socket: WebSocket) {
         } else {
             &i.database.extension_token
         };
+        let style_reference_v1 = auth
+            .as_ref()
+            .and_then(|v| v.get("style_reference_v1"))
+            .and_then(Value::as_bool)
+            == Some(true);
         if auth
             .as_ref()
             .and_then(|v| v.get("type"))
@@ -296,6 +308,7 @@ async fn session_active(state: AutomationState, mut socket: WebSocket) {
             sender,
             parked_runs: Default::default(),
             retryable_runs: Default::default(),
+            style_reference_v1,
         });
         i.available = false;
         i.reason = "probing".into();
@@ -563,6 +576,9 @@ fn apply_extension(state: &AutomationState, peer_id: &str, value: Value) -> Resu
     let digest = hash(&bytes);
     if digest != field(&value, "sha256")? {
         return Err(AutomationError("artifact_hash_mismatch"));
+    }
+    if r.view.reference_sha256.as_ref() == Some(&digest) {
+        return Err(AutomationError("artifact_invalid"));
     }
     if r.view.sha256.as_ref().is_some_and(|s| s != &digest) {
         return Err(AutomationError("artifact_conflict"));
