@@ -4,6 +4,7 @@ import { Icons } from "./components/Icons";
 import { Header } from "./components/Header";
 import { Sidebar } from "./components/Sidebar";
 import { Titlebar } from "./components/Titlebar";
+import { hasPendingStudy } from "./components/useStudyEdition";
 import { NoteHome } from "./components/NoteHome";
 import { TaskSidebar } from "./components/TaskSidebar";
 import { ResultPage, type Draft } from "./pages/ResultPage";
@@ -32,7 +33,7 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
   const [projectFormOpen, setProjectFormOpen] = useState(false);
   const [taskFormOpen, setTaskFormOpen] = useState(false);
   const [projectName, setProjectName] = useState("");
-  const [homeId, setHomeId] = useState(0);
+  const [home, setHome] = useState({ id: 0, fresh: false });
   const [taskTitle, setTaskTitle] = useState("");
   const [chapter, setChapter] = useState("");
   const [projects, setProjects] = useState<{ root: string; name: string; id: string }[] | null>(null);
@@ -152,11 +153,20 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
     if (window.innerWidth <= 760) setSidebarOpen(false);
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   }
+  function openNotes(fresh: boolean) {
+    if (locked) return;
+    navigate("project");
+    setHome(previous => ({ id: previous.id + 1, fresh }));
+    if (window.innerWidth <= 760) setSidebarOpen(false);
+    if (fresh) requestAnimationFrame(() => document.getElementById("note-text")?.focus());
+  }
   function chooseProject() { if (!locked) { navigate("project"); openProject(false); } }
   async function selectSidebarTask(taskId: string) {
     if (locked) return;
     if (await run("切换任务", () => client.call("workspace_snapshot", { taskId }), () => setActiveNodeId(null))) {
-      navigate("tasks");
+      const revision = snapshot?.project.tasks.find(task => task.id === taskId)?.current_version;
+      if (snapshot && hasPendingStudy(snapshot.project.id, taskId, revision)) openNotes(false);
+      else navigate("tasks");
       if (window.innerWidth <= 760) setSidebarOpen(false);
     }
   }
@@ -173,7 +183,7 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
       onNewProject={() => focusProjectField("project-name")} onOpenProject={chooseProject} onNewTask={() => focusProjectField("task-title")}
       onSave={() => { void saveDraft(); }} onDiscard={() => setDraft(null)} onNavigate={navigate} onOpenCommand={() => setCommandOpen(true)} onError={setError} />
     <Sidebar page={page} onNavigate={navigate} onOpenSettings={() => navigate("settings")} navigationDisabled={!!busy} theme={theme} onToggleTheme={toggleTheme} />
-    {sidebarVisible && <TaskSidebar key={snapshot?.project.id} onNote={() => { navigate("project"); setHomeId(value => value + 1); if (window.innerWidth <= 760) setSidebarOpen(false); requestAnimationFrame(() => document.getElementById("note-text")?.focus()); }} snapshot={snapshot} locked={locked} onSelect={id => { void selectSidebarTask(id); }} onCreate={() => focusProjectField("task-title")} onOpenProject={chooseProject} onNewProject={() => focusProjectField("project-name")} onClose={() => setSidebarOpen(false)} />}
+    {sidebarVisible && <TaskSidebar key={snapshot?.project.id} onNote={() => openNotes(true)} snapshot={snapshot} locked={locked} onSelect={id => { void selectSidebarTask(id); }} onCreate={() => focusProjectField("task-title")} onOpenProject={chooseProject} onNewProject={() => focusProjectField("project-name")} onClose={() => setSidebarOpen(false)} />}
     <main className={`main-column page-${page}${snapshot ? "" : " is-empty"}`} aria-busy={!!busy}>
       {page !== "settings" && page !== "project" && <Header page={page} />}
       {!client.available && <div className="callout warn" role="status">浏览器预览：本地工作区不可用。请启动 Windows 桌面应用以创建项目、导入和导出文件。</div>}
@@ -208,7 +218,7 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
             <button type="submit" className="primary-button" disabled={locked || !taskTitle.trim()}>创建任务</button>
           </form>
         </section>}
-        <NoteHome key={homeId} client={client} snapshot={snapshot} onSnapshot={value => { setSnapshot(value); setActiveNodeId(null); }}
+        <NoteHome key={home.id} startBlank={home.fresh} client={client} snapshot={snapshot} onSnapshot={value => { setSnapshot(value); setActiveNodeId(null); }}
           run={run} locked={locked} onTask={() => navigate("tasks")} />
       </div>}
       {page === "sources" && (snapshot ? <SourcesPage key={snapshot.project.id} onCreateTask={() => focusProjectField("task-title")} snapshot={snapshot} client={client} run={run} locked={locked} /> : <p className="empty-note">先在项目页打开项目。</p>)}

@@ -224,5 +224,9 @@ it("does not overwrite an older project's pending ticket or recover it under ano
   expect(calls).not.toContain("automation_access");
   fireEvent.click(button("新笔记"));
   expect(sessionStorage.getItem(key)).toBe(other);
-  expect(sessionStorage.length).toBe(1);
+  expect(sessionStorage.length).toBe(2);
+  expect(screen.getByLabelText("笔记内容")).toBeVisible();
+  fireEvent.click(button("继续第 1 页"));
+  expect(screen.getByText("查看本页出图要求")).toBeVisible();
+  expect(sessionStorage.getItem(key)).toBe(other);
 });

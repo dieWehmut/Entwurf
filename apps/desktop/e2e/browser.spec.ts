@@ -255,3 +255,32 @@ test("手动导入保留两份本地原图，可跨任务合订、调序并验�
   expect(blocked).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("新笔记暂放未完的手动导入，切换任务仍可回到本页且不自动提交", async ({ page }) => {
+  const calls: string[] = [];
+  page.on("request", req => { if (req.url().includes("/api/automation") || req.url().includes("chatgpt.com")) calls.push(req.url()); });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const fresh = () => page.getByRole("complementary", { name: "任务侧栏" })
+    .getByRole("button", { name: "新笔记", exact: true }).click();
+  const create = async (title: string) => {
+    await page.getByLabel("笔记内容", { exact: true }).fill(title);
+    await button("课堂讲义").click();
+    await button("从网页逐页导入").click();
+    await expect(page.getByLabel("本页出图要求")).toHaveValue(new RegExp(title));
+  };
+  await page.goto("./");
+  await create("正弦定理");
+  await fresh();
+  await expect(page.getByLabel("笔记内容", { exact: true })).toHaveValue("");
+  await button("继续第 1 页").click();
+  await expect(page.getByLabel("本页出图要求")).toHaveValue(/正弦定理/);
+  await fresh();
+  await create("根轴定理");
+  await page.locator(".task-sidebar-item").filter({ hasText: "正弦定理" }).first().click();
+  await expect(page.getByLabel("本页出图要求")).toHaveValue(/正弦定理/);
+  await page.reload();
+  await expect(page.getByLabel("本页出图要求")).toHaveValue(/正弦定理/);
+  await page.locator(".task-sidebar-item").filter({ hasText: "根轴定理" }).first().click();
+  await expect(page.getByLabel("本页出图要求")).toHaveValue(/根轴定理/);
+  expect(calls).toEqual([]);
+});

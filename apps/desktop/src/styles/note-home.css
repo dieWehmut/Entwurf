@@ -145,3 +145,6 @@
 .task-sidebar .task-sidebar-action.muted { font-size: 13px; }
 .note-history-search { display: flex; align-items: center; gap: 9px; border-radius: 12px; background: var(--surface-raised); color: var(--muted); margin: 12px 0; padding: 0 10px; }
 .note-history-search input { flex: 1; width: 0; font-size: 13px; background: transparent; border: none; padding: 9px 0; }
+.note-recovery > span {
+  max-width: min(72vw, 340px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}

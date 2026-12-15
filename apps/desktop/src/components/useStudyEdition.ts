@@ -15,6 +15,7 @@ export interface Edition {
 }
 interface Session { edition: Edition | null; ticket: Ticket | null }
 interface Options {
+  startBlank?: boolean;
   client: WorkspaceClient;
   snapshot: WorkspaceSnapshot | null;
   onSnapshot: (value: WorkspaceSnapshot) => void;
@@ -70,6 +71,12 @@ function readSession(slot: string): Session {
   return empty;
 }
 
+export function hasPendingStudy(project: string, task: string, version?: string | null) {
+  if (!version) return false;
+  const { edition, ticket } = readSession(targetSlot({ project, task, version }));
+  return !!ticket || !!edition?.sheets.some(sheet => !sheet.run);
+}
+
 function persist(session: Session, previous?: NoteTarget) {
   const target = session.ticket ?? session.edition?.target ?? previous;
   if (!target) return;
@@ -103,15 +110,19 @@ function persist(session: Session, previous?: NoteTarget) {
   } catch { /* The in-memory session stays available when storage is disabled. */ }
 }
 
-export function useStudyEdition({ client, snapshot, onSnapshot, run, locked }: Options) {
+export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, run, locked }: Options) {
   const slot = slotFor(snapshot);
   const [session, setSession] = useState(() => readSession(slot));
+  const [parkedSlot, setParkedSlot] = useState(startBlank ? slot : "");
   const [progress, setProgress] = useState<Progress | null>(null);
   const [issue, setIssue] = useState("");
   const [setup, setSetup] = useState(false);
   const inFlight = useRef(false);
   const active = session.ticket && targetSlot(session.ticket) === slot ? session.ticket : null;
-  const edition = session.edition && targetSlot(session.edition.target) === slot ? session.edition : null;
+  const match = session.edition && targetSlot(session.edition.target) === slot ? session.edition : null;
+  const parked = !active && parkedSlot === slot && match?.sheets.some(s => !s.run) ? match : null;
+  const edition = parked ? null : match;
+  useEffect(() => { if (parkedSlot && parkedSlot !== slot) setParkedSlot(""); }, [parkedSlot, slot]);
   useEffect(() => {
     if (!locked && !inFlight.current) setSession(previous => {
       const target = previous.ticket ?? previous.edition?.target;
@@ -121,8 +132,15 @@ export function useStudyEdition({ client, snapshot, onSnapshot, run, locked }: O
 
   function save(value: Session) { persist(value, active ?? edition?.target); setSession(value); }
   function reset() {
-    if (inFlight.current) return;
-    save(empty); setIssue(""); setSetup(false);
+    if (inFlight.current || active) return;
+    if (edition?.sheets.some(s => !s.run)) setParkedSlot(slot);
+    else save(empty);
+    setIssue(""); setSetup(false);
+  }
+
+  function resume() {
+    if (!parked || locked || inFlight.current) return;
+    setIssue(""); setSetup(false); setParkedSlot("");
   }
 
   async function importPage(page: StudyPage, file: File) {
@@ -204,6 +222,7 @@ export function useStudyEdition({ client, snapshot, onSnapshot, run, locked }: O
             if (sheets.length !== count || new Set(sheets.map(page => page.id)).size !== sheets.length) {
               throw new Error("页数与生成计划不一致，请重新选择。");
             }
+            setParkedSlot("");
             current = { title: prepared.title, format, target: prepared.target, sheets, manual };
             workspace = prepared.snapshot;
             save({ edition: current, ticket: null });
@@ -223,12 +242,14 @@ export function useStudyEdition({ client, snapshot, onSnapshot, run, locked }: O
             return result.run;
           });
         } catch (cause) {
-          save({ edition: current, ticket });
+          // A new draft may fail before it has a task. Do not erase the
+          // other book still parked in the original slot.
+          if (!parked || current || ticket) save({ edition: current, ticket });
           setIssue(controller.signal.aborted ? "已停止后续生成。已发送的请求可能仍在网页中处理。" : errorMessage(cause));
           setSetup(connecting && !controller.signal.aborted);
         } finally { setProgress(null); }
       });
     } finally { inFlight.current = false; }
   }
-  return { edition, active, progress, issue, setup, execute, importPage, reset, setIssue, setSetup };
+  return { edition, parked, active, progress, issue, setup, execute, importPage, reset, resume, setIssue, setSetup };
 }

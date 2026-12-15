@@ -30,6 +30,7 @@ function initialStyle() {
   return noteStyles.find(item => item.id === id)?.id ?? noteStyles[0].id;
 }
 interface Props {
+  startBlank?: boolean;
   client: WorkspaceClient;
   snapshot: WorkspaceSnapshot | null;
   onSnapshot: (snapshot: WorkspaceSnapshot) => void;
@@ -37,7 +38,7 @@ interface Props {
   locked: boolean;
   onTask: () => void;
 }
-export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: Props) {
+export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked, onTask }: Props) {
   const [instruction, setInstruction] = useState("");
   const [paths, setPaths] = useState<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
@@ -49,8 +50,8 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
   const [picker, setPicker] = useState(false);
   const [format, setFormat] = useState<StudyFormat>("note");
   const [customCount, setCustomCount] = useState<number | null>(null);
-  const { edition, active, progress, issue, setup, execute, importPage, reset, setIssue, setSetup } =
-    useStudyEdition({ client, snapshot, onSnapshot, run, locked });
+  const { edition, parked, active, progress, issue, setup, execute, importPage, reset, resume, setIssue, setSetup } =
+    useStudyEdition({ startBlank, client, snapshot, onSnapshot, run, locked });
   const text = useRef<HTMLTextAreaElement>(null);
   const more = useRef<HTMLDivElement>(null);
   const priorProject = useRef(snapshot?.project.id);
@@ -214,6 +215,10 @@ export function NoteHome({ client, snapshot, onSnapshot, run, locked, onTask }: 
           <button type="button" key={label} title={prompt} disabled={disabled} onClick={() => {
             setInstruction(prompt); text.current?.focus();
           }}><Icon size={15}/>{label}</button>)}
+    </div>}
+    {parked && !progress && !ready && <div className="note-recovery">
+      <span title={parked.title}>{parked.title}</span>
+      <button type="button" disabled={locked} onClick={resume}>继续第 {parked.sheets.findIndex(s => !s.run) + 1} 页</button>
     </div>}
     {progress && <div className="note-progress" role="status"><LoaderCircle size={16}/>{progress.message}…</div>}
     {active && !progress && <div className="note-recovery"><ImagePlus size={16}/>上次生成尚未确认
