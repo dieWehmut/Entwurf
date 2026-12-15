@@ -1,3 +1,4 @@
+import { version } from "../../package.json";
 import type { Commands, WorkspaceClient, WorkspaceSnapshot } from "./workspace";
 import { chooseFiles, chooseJson, download, sourceAccept } from "./web-files";
 
@@ -32,10 +33,10 @@ export function createBrowserClient(): WorkspaceClient {
         const path = `/uploads/${crypto.randomUUID()}/generated-image`;
         return request({ type: "call", command, args: { ...metadata, path }, files: [{ path, bytes: new Uint8Array(bytes) }], cleanupPaths: [path] });
       }
-      case "generated_image_bytes": return Array.from(await request<Uint8Array>({ type: "generated_image", args }));
+      case "generated_image_bytes": return request<Uint8Array>({ type: "generated_image", args });
       case "bootstrap": {
         await invoke("list_projects");
-        return { version: "0.1.0", platform: "浏览器 / WebAssembly", runtime: "browser", storage: "indexeddb", tesseract_available: true, ocr_languages: ["chi_sim", "eng"], automation_enabled: false, bridge_status: "not_connected", bridge_detail: "项目与资料保存在此浏览器。PDF 解析及中英文 OCR 由页面随附组件在本机执行；图片生成的连接与运行状态见任务页。" };
+        return { version, platform: "浏览器 / WebAssembly", runtime: "browser", storage: "indexeddb", tesseract_available: true, ocr_languages: ["chi_sim", "eng"], automation_enabled: false, bridge_status: "not_connected", bridge_detail: "项目与资料保存在此浏览器。PDF 解析及中英文 OCR 由页面随附组件在本机执行；图片生成的连接与运行状态见任务页。" };
       }
       case "choose_directory": return `/projects/${crypto.randomUUID()}`;
       case "discard_uploads": {

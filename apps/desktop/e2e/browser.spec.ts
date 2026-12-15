@@ -189,3 +189,67 @@ test("settings categories preserve OCR drafts and save real browser preferences 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("手动导入保留两份本地原图，可跨任务合订、调序并验证 PDF 书签", async ({ page, context, baseURL }, testInfo) => {
+  const blocked: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const local = new URL(baseURL!).origin;
+  await context.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (/^https?:$/.test(url.protocol) && (url.origin !== local || url.pathname.includes("/api/automation"))) {
+      blocked.push(url.origin + url.pathname);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.goto("./");
+  const submit = async (topic: string, source: string) => {
+    await button("思维导图").click();
+    await page.getByLabel("笔记内容", { exact: true }).fill(topic);
+    await button("从网页逐页导入").click();
+    await expect(page.getByLabel("本页出图要求")).toHaveValue(new RegExp(topic));
+    await page.getByLabel("选择本页原图").setInputFiles(fileURLToPath(new URL(source, import.meta.url)));
+    await expect(button("确认并保存本页")).toBeEnabled();
+    await expect(button("下载 PDF")).toHaveCount(0);
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath("manual.png") });
+    await button("确认并保存本页").click();
+    await expect(page.getByText("原图已保存", { exact: true })).toBeVisible();
+  };
+  await submit("示例甲", "../../../fixtures/public/ingestion/bilingual.png");
+  await page.getByRole("main").getByRole("button", { name: "新笔记", exact: true }).click();
+  await submit("示例乙", "../public/icon.png");
+  await button("合并成册").click();
+  const dialog = page.getByRole("dialog", { name: "合并成册" });
+  await expect(dialog.getByRole("checkbox", { name: "示例甲" })).not.toBeChecked();
+  await expect(dialog.getByRole("checkbox", { name: "示例乙" })).toBeChecked();
+  await button("全选当前列表").click();
+  await button("预览 示例甲").click();
+  await expect(dialog.getByRole("img", { name: "生成的笔记图片" })).toBeVisible();
+  await page.screenshot({ animations: "disabled", path: testInfo.outputPath("selection.png") });
+  await button("下一步").click();
+  const first = page.getByLabel("第 1 页书签");
+  await expect(first).toHaveValue("示例乙");
+  await button("上移第 2 页").click();
+  await expect(first).toHaveValue("示例甲");
+  await first.fill("第一章 · 讲义");
+  await page.getByLabel("PDF 名称").fill("合订本");
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({width, height: 790});
+    expect(await dialog.evaluate(d => d.scrollWidth - d.clientWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath("order-" + width + ".png") });
+  }
+  const download = page.waitForEvent("download");
+  await button("导出 PDF").click();
+  const result = await download;
+  expect(result.suggestedFilename()).toBe("合订本.pdf");
+  const { PDFDocument, PDFDict, PDFHexString, PDFName } = await import("pdf-lib");
+  const pdf = await PDFDocument.load(await readFile((await result.path())!));
+  expect(pdf.getPageCount()).toBe(2);
+  const outline = pdf.catalog.lookup(PDFName.of("Outlines"), PDFDict);
+  expect(outline.lookup(PDFName.of("First"), PDFDict).lookup(PDFName.of("Title"), PDFHexString).decodeText()).toBe("第一章 · 讲义");
+  expect(outline.lookup(PDFName.of("Last"), PDFDict).lookup(PDFName.of("Title"), PDFHexString).decodeText()).toBe("示例乙");
+  expect(blocked).toEqual([]);
+  expect(errors).toEqual([]);
+});
