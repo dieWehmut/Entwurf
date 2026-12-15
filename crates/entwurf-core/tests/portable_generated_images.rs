@@ -1,6 +1,7 @@
 use entwurf_core::{
     ingest::{hash_bytes, IngestOptions},
     project::GeneratedImage,
+    storage::{save_project, ProjectPaths},
     workspace::Workspace,
 };
 use std::fs;
@@ -68,4 +69,106 @@ fn moved_project_reads_and_retries_the_original_without_rewriting_history() {
         .unwrap();
     assert_eq!(retried.project.audit.len(), audit);
     assert_eq!(retried.project.generated_images.unwrap(), [image]);
+}
+
+#[test]
+fn a_stale_absolute_path_is_never_a_fallback_for_damaged_or_missing_bytes() {
+    let (_dir, ws, image) = moved_project();
+    let old = std::path::Path::new(&image.stored_path);
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(old, b"contents of an unrelated project").unwrap();
+    let lookup = || ws.generated_image_path(&image.task_id, &image.id);
+    let current = lookup().unwrap();
+    assert_eq!(fs::read(&current).unwrap(), PNG);
+    assert!(ws.generated_image_path("another-task", &image.id).is_err());
+    fs::write(old, PNG).unwrap();
+    let mut changed = PNG.to_vec();
+    changed[0] ^= 1;
+    fs::write(&current, changed).unwrap();
+    assert!(lookup().unwrap_err().to_string().contains("SHA-256"));
+    fs::write(&current, b"short").unwrap();
+    assert!(lookup().is_err());
+    fs::remove_file(current).unwrap();
+    assert!(lookup().is_err());
+}
+
+// Load a portable copy with a different serialized record, leaving the original
+// database and its immutable history untouched.
+fn read_copy(ws: &Workspace, record: GeneratedImage) -> entwurf_core::Result<Vec<u8>> {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ProjectPaths::new(dir.path());
+    let mut project = ws.project().clone();
+    project.generated_images = Some(vec![record.clone()]);
+    save_project(&paths, &project).unwrap();
+    fs::create_dir_all(dir.path().join("generated")).unwrap();
+    fs::write(dir.path().join("generated").join(hash_bytes(PNG)), PNG).unwrap();
+    let copy = Workspace::open(dir.path()).unwrap();
+    let path = copy.generated_image_path(&record.task_id, &record.id)?;
+    Ok(fs::read(path).unwrap())
+}
+
+#[test]
+fn only_portable_or_legacy_locations_with_the_exact_filename_are_accepted() {
+    let (_dir, ws, image) = moved_project();
+    for prefix in [
+        "generated/",
+        "./generated/",
+        r".\generated\",
+        r"C:\previous\generated\",
+        r"\\?\C:\previous\generated\",
+    ] {
+        let mut record = image.clone();
+        record.stored_path = format!("{prefix}{}", image.sha256);
+        assert_eq!(read_copy(&ws, record).unwrap(), PNG);
+    }
+    for prefix in [
+        "../generated/",
+        r"..\generated\",
+        "other/generated/",
+        "/tmp/../generated/",
+        "sources/",
+        "generated/wrong-",
+    ] {
+        let mut record = image.clone();
+        record.stored_path = format!("{prefix}{}", image.sha256);
+        assert!(read_copy(&ws, record).is_err(), "accepted {prefix}");
+    }
+    for field in ["width", "height", "mime", "length"] {
+        let mut record = image.clone();
+        match field {
+            "width" => record.width += 1,
+            "height" => record.height += 1,
+            "mime" => record.mime_type = "image/jpeg".into(),
+            _ => record.byte_len += 1,
+        }
+        assert!(read_copy(&ws, record).is_err(), "accepted altered {field}");
+    }
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn even_matching_image_bytes_must_not_be_hardlinked_outside_the_project() {
+    let (dir, ws, image) = moved_project();
+    let file = ws.root().join("generated").join(&image.sha256);
+    fs::hard_link(file, dir.path().join("outside")).unwrap();
+    assert!(ws.generated_image_path(&image.task_id, &image.id).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_image_and_directory_are_rejected_after_a_move() {
+    use std::os::unix::fs::symlink;
+    let (dir, ws, image) = moved_project();
+    let folder = ws.root().join("generated");
+    let file = folder.join(&image.sha256);
+    let outside = dir.path().join("outside");
+    fs::rename(&file, &outside).unwrap();
+    symlink(&outside, &file).unwrap();
+    assert!(ws.generated_image_path(&image.task_id, &image.id).is_err());
+    fs::remove_file(&file).unwrap();
+    fs::rename(outside, file).unwrap();
+    let other = dir.path().join("another folder");
+    fs::rename(&folder, &other).unwrap();
+    symlink(other, folder).unwrap();
+    assert!(ws.generated_image_path(&image.task_id, &image.id).is_err());
 }
