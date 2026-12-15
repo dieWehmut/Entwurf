@@ -2,15 +2,31 @@ import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { crc32 } from "node:zlib";
 
-for (const scenario of ["note", "success", "corrupt", "stale", "reject", "paused", "unknown"] as const) test(`automation recovery ${scenario}: real persistence and bounded retries`, async ({ page }) => {
+// The workspace rejects reusing one file digest for multiple run IDs. Give
+// the existing public PNG a per-page text tag while preserving its pixels.
+function fixturePage(png: Buffer, index: number) {
+  const data = Buffer.from("tEXtPage\0" + index);
+  const chunk = Buffer.alloc(data.length + 8);
+  chunk.writeUInt32BE(data.length - 4);
+  data.copy(chunk, 4);
+  chunk.writeUInt32BE(crc32(data), 4 + data.length);
+  return Buffer.concat([png.subarray(0, -12), chunk, png.subarray(-12)]);
+}
+
+for (const scenario of ["note", "handout", "review", "mind-map", "success", "corrupt", "stale", "reject", "paused", "unknown"] as const) test(`automation recovery ${scenario}: real persistence and bounded retries`, async ({ page }) => {
+  const study = ["handout", "review", "mind-map"].includes(scenario);
+  const submissions: { task_id: string; run_id: string; base_version_id: string; prompt: string }[] = [];
+  if (scenario === "handout") test.setTimeout(210_000);
   const pageErrors: string[] = [];
   if (scenario === "stale") {
     page.on("pageerror", error => pageErrors.push(error.message));
     page.on("console", message => { if (message.type() === "error") pageErrors.push(message.text()); });
   }
-  const bytes = await readFile(fileURLToPath(new URL("../../../fixtures/public/ingestion/bilingual.png", import.meta.url)));
-  const sha = createHash("sha256").update(bytes).digest("hex");
+  const original = await readFile(fileURLToPath(new URL("../../../fixtures/public/ingestion/bilingual.png", import.meta.url)));
+  let bytes: Buffer = original;
+  let sha = createHash("sha256").update(bytes).digest("hex");
   let starts = 0, acks = 0, ready = false, storedBeforeAck = false, artifactRequests = 0, lists = 0;
   let job: Record<string, unknown> | undefined;
   await page.addInitScript(() => localStorage.setItem("entwurf.automation-access.v1", JSON.stringify({ token: "fixture-only", base_url: "http://127.0.0.1:48123" })));
@@ -24,7 +40,16 @@ for (const scenario of ["note", "success", "corrupt", "stale", "reject", "paused
       starts++; const body = route.request().postDataJSON();
       if(scenario === "reject") return route.fulfill({status:409,headers,contentType:"application/json",body:JSON.stringify({error:"run_active"})});
       job = { ...body, prompt_sha256: createHash("sha256").update(body.prompt).digest("hex"), phase: scenario === "paused" ? "paused" : "generating", reason: "本地测试等待" };
-      if (scenario === "note") job = { ...job, phase: "awaiting_import", sha256: sha, mime_type: "image/png" };
+      if (scenario === "note" || study) {
+        expect(acks).toBe(starts - 1);
+        expect(body.expected_provider).toBe("browser");
+        if (study) {
+          bytes = fixturePage(original, starts);
+          sha = createHash("sha256").update(bytes).digest("hex");
+        }
+        submissions.push(body);
+        job = { ...job, phase: "awaiting_import", sha256: sha, mime_type: "image/png" };
+      }
       if(scenario === "unknown") return route.abort("failed");
       return json(job);
     }
@@ -49,6 +74,57 @@ for (const scenario of ["note", "success", "corrupt", "stale", "reject", "paused
     return route.fulfill({ status: 404, headers });
   });
   await page.goto("./");
+  if (study) {
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const format = scenario === "handout" ? "课堂讲义" : scenario === "review" ? "复习资料" : "思维导图";
+    const count = scenario === "handout" ? 3 : scenario === "review" ? 4 : 1;
+    await button(format).click();
+    if (count > 1) await expect(page.getByLabel("生成页数")).toHaveValue(String(count));
+    else await expect(page.getByLabel("生成页数")).toHaveCount(0);
+    if (scenario === "handout") {
+      await button("添加资料").click();
+      const chooser = page.waitForEvent("filechooser");
+      await button("添加本地文件").click();
+      await (await chooser).setFiles(["two-pages.pdf", "scanned.pdf"].map(name =>
+        fileURLToPath(new URL(`../../../fixtures/public/ingestion/${name}`, import.meta.url))));
+      await expect(page.getByText(/已选 2 份资料/)).toBeVisible();
+    }
+    await page.getByLabel("笔记内容", { exact: true }).fill("公开测试内容与课堂要点");
+    await expect(page.getByText(/发送至 ChatGPT 网页图像/)).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("complementary", { name: "任务侧栏" })).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await button(scenario === "handout" ? "生成讲义" : scenario === "review" ? "生成复习资料" : "生成导图").click();
+    await expect(page.getByText(`${format} · 共 ${count} 页`, { exact: true })).toBeVisible({ timeout: scenario === "handout" ? 180_000 : 30_000 });
+    await expect(button("放大图片")).toBeVisible();
+    expect([starts, acks, artifactRequests]).toEqual([count, count, count]);
+    expect(storedBeforeAck).toBe(true);
+    expect(new Set(submissions.map(item => item.run_id)).size).toBe(count);
+    expect(new Set(submissions.map(item => item.task_id)).size).toBe(1);
+    expect(new Set(submissions.map(item => item.base_version_id)).size).toBe(1);
+    expect(new Set(submissions.map(item => item.prompt)).size).toBe(count);
+    expect(submissions.every(item => !item.prompt.includes("/uploads/"))).toBe(true);
+    if (scenario === "handout") {
+      const prompts = submissions.map(item => item.prompt).join("\n");
+      expect(prompts).toContain("two-pages");
+      expect(prompts).toContain("scanned");
+    }
+    if (count > 1) {
+      await button("上一页").click();
+      await expect(page.getByText(`${count - 1} / ${count}`, { exact: true })).toBeVisible();
+    } else expect(submissions[0].prompt).toContain("思维导图");
+    const downloaded = page.waitForEvent("download");
+    await button("下载 PDF").click();
+    const file = await downloaded;
+    expect(file.suggestedFilename()).toMatch(/\.pdf$/i);
+    const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const document = await getDocument({ data: new Uint8Array(await readFile((await file.path())!)) }).promise;
+    expect(document.numPages).toBe(count);
+    expect(await document.getOutline()).toHaveLength(count);
+    await document.destroy();
+    expect(starts).toBe(count);
+    return;
+  }
   if (scenario === "note") {
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const editor = page.getByLabel("笔记内容", { exact: true });

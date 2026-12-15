@@ -5,6 +5,7 @@ import { errorMessage, type WorkspaceClient, type WorkspaceSnapshot } from "../l
 import { AutomationHttpError, createAutomationService, getAutomationAccess, importAutomationImage, reviewAutomationImage, pairAutomation, type AutomationRun, type AutomationService } from "../lib/automation";
 import { checkWebImages, webImagesRequired, webImageReason } from "../lib/note-generation";
 import { download } from "../lib/web-files";
+import { StudyPdfButton } from "./StudyPdfButton";
 
 const phases = { queued: "等待执行", preparing: "准备 ChatGPT", submitting: "正在提交", generating: "等待生成", downloading: "取回图片", awaiting_import: "等待保存到项目", completed: "图片已入库", paused: "观察已暂停", failed: "执行失败", cancelled: "观察已停止" };
 const activePhases = new Set(["queued", "preparing", "submitting", "generating", "downloading", "paused", "awaiting_import"]);
@@ -146,7 +147,13 @@ function RetainedImagePreview({ service, item }: { service: AutomationService; i
 }
 export function GeneratedImageGallery({ snapshot, client }: Pick<Props, "snapshot" | "client">) {
   const images = snapshot.project.generated_images?.filter(image => image.task_id === snapshot.selected_task_id) ?? [];
-  return images.length ? <section className="panel"><h2>生成图片结果</h2>{images.map(image => <GeneratedImageCard key={image.id} image={image} client={client} />)}</section> : null;
+  const title = snapshot.project.tasks.find(task => task.id === snapshot.selected_task_id)?.title ?? "图解笔记";
+  const pages = images.filter(image => image.base_version_id === snapshot.current_version?.id)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at)).map((image, index) => ({ image, title: `第 ${index + 1} 页` }));
+  return images.length ? <section className="panel"><h2>生成图片结果</h2>
+    {pages.length > 0 && pages.length <= 16 && <StudyPdfButton client={client} title={title} pages={pages}
+      label={pages.length === 1 ? "下载 PDF" : `合并当前版本的 ${pages.length} 张图片为 PDF`}/>}
+    {images.map(image => <GeneratedImageCard key={image.id} image={image} client={client} />)}</section> : null;
 }
 function GeneratedImageCard({ image, client }: { image: GeneratedImage; client: WorkspaceClient }) {
   const [url, setUrl] = useState<string | null>(null);
