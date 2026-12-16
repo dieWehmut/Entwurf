@@ -3,6 +3,8 @@ use super::*;
 use crate::project::GeneratedImage;
 use std::io::{Cursor, Read};
 const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_GENERATED_IMAGES: usize = 64;
+pub const MAX_GENERATED_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_PIXELS: u64 = 64_000_000;
 fn hash_valid(value: &str) -> bool {
     value.len() == 64
@@ -102,6 +104,22 @@ impl Workspace {
         }
         if task.current_version.as_deref() != Some(base_version_id) {
             return Err(invalid("generated image base version changed; start a new generation for the current version"));
+        }
+        let retained = self
+            .project
+            .generated_images
+            .as_deref()
+            .unwrap_or_default();
+        if retained.len() >= MAX_GENERATED_IMAGES {
+            return Err(invalid(format!(
+                "generated image retention limit of {MAX_GENERATED_IMAGES} images is reached"
+            )));
+        }
+        let retained_bytes = retained
+            .iter()
+            .fold(0u64, |total, image| total.saturating_add(image.byte_len));
+        if retained_bytes.saturating_add(bytes.len() as u64) > MAX_GENERATED_TOTAL_BYTES {
+            return Err(invalid("generated image retention exceeds 256 MiB"));
         }
         let path = self.paths.generated_location(expected_sha256, None)?;
         if fs::exists(&path) {

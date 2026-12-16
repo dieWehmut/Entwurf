@@ -7,7 +7,30 @@ use entwurf_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+
+fn read_generated_image(path: &Path) -> Result<Vec<u8>, String> {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err("generated image is not a regular file".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err("generated image exceeds the 32 MiB limit".into());
+    }
+    Ok(bytes)
+}
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 struct Selection {
@@ -304,7 +327,7 @@ impl Store {
                 let path = workspace
                     .generated_image_path(text(&args, "taskId")?, text(&args, "imageId")?)
                     .map_err(|e| e.to_string())?;
-                return serde_json::to_value(fs::read(path).map_err(|e| e.to_string())?)
+                return serde_json::to_value(read_generated_image(&path)?)
                     .map_err(|e| e.to_string());
             }
             "import_ir" => workspace.import_ir(
@@ -402,5 +425,28 @@ impl Store {
             .artifact_path(task, kind, index)
             .map_err(|e| e.to_string())?;
         fs::read(path).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_image_reads_are_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let small = dir.path().join("small.image");
+        fs::write(&small, b"image bytes").unwrap();
+        assert_eq!(read_generated_image(&small).unwrap(), b"image bytes");
+
+        let large = dir.path().join("large.image");
+        fs::File::create(&large)
+            .unwrap()
+            .set_len(MAX_IMAGE_BYTES + 1)
+            .unwrap();
+        assert!(read_generated_image(&large).is_err());
+
+        assert!(read_generated_image(&dir.path().join("missing.image")).is_err());
+        assert!(read_generated_image(dir.path()).is_err());
     }
 }

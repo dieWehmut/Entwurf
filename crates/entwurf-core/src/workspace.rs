@@ -1260,3 +1260,4 @@ impl Workspace {
 
 #[path = "workspace_generated_images.rs"]
 mod generated_images;
+pub use generated_images::{MAX_GENERATED_IMAGES, MAX_GENERATED_TOTAL_BYTES};

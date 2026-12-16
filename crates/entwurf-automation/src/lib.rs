@@ -7,13 +7,14 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 pub const MAX_ARTIFACT_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_IMAGE_STORAGE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_PROMPT_BYTES: usize = 200_000;
 const MAX_STYLE_REFERENCE_BYTES: usize = 4 * 1024 * 1024;
 const DATABASE_SCHEMA_VERSION: u32 = 2;
@@ -766,14 +767,20 @@ impl AutomationState {
             return Err(AutomationError("artifact_unavailable"));
         }
         let path = self.0.directory.join("images").join(format!("{id}.image"));
-        if fs::metadata(&path)
-            .map_err(|_| AutomationError("artifact_unavailable"))?
-            .len()
-            > MAX_ARTIFACT_BYTES as u64
-        {
+        let file = fs::File::open(&path).map_err(|_| AutomationError("artifact_unavailable"))?;
+        let metadata = file
+            .metadata()
+            .map_err(|_| AutomationError("artifact_unavailable"))?;
+        if !metadata.is_file() || metadata.len() > MAX_ARTIFACT_BYTES as u64 {
             return Err(AutomationError("artifact_invalid"));
         }
-        let bytes = fs::read(path).map_err(|_| AutomationError("artifact_unavailable"))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_ARTIFACT_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| AutomationError("artifact_unavailable"))?;
+        if bytes.len() > MAX_ARTIFACT_BYTES {
+            return Err(AutomationError("artifact_invalid"));
+        }
         if hash(&bytes) != expected {
             return Err(AutomationError("artifact_invalid"));
         }

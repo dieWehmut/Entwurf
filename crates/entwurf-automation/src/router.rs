@@ -414,6 +414,52 @@ fn diagnostic_name(value: Option<&Value>) -> Option<String> {
         })
         .map(str::to_owned)
 }
+fn prune_images(directory: &std::path::Path, database: &Database, incoming: u64) {
+    let images = directory.join("images");
+    let Ok(entries) = fs::read_dir(&images) else {
+        return;
+    };
+    let mut total = 0u64;
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let size = metadata.len();
+        total = total.saturating_add(size);
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(run_id) = name.strip_suffix(".image") else {
+            continue;
+        };
+        let Some(run) = database.runs.get(run_id) else {
+            continue;
+        };
+        // Active, failed, or unknown runs never lose their retained bytes.
+        if !matches!(run.view.phase.as_str(), "completed" | "cancelled") {
+            continue;
+        }
+        let modified = metadata.modified().unwrap_or(std::time::UNIX_EPOCH);
+        candidates.push((modified, run_id.to_owned(), path, size));
+    }
+    if total.saturating_add(incoming) <= MAX_IMAGE_STORAGE_BYTES {
+        return;
+    }
+    candidates.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    for (_, _, path, size) in candidates {
+        if total.saturating_add(incoming) <= MAX_IMAGE_STORAGE_BYTES {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+}
 fn apply_extension(state: &AutomationState, peer_id: &str, value: Value) -> Result<()> {
     let mut i = state.lock()?;
     let mut database = i.database.clone();
@@ -601,6 +647,7 @@ fn apply_extension(state: &AutomationState, peer_id: &str, value: Value) -> Resu
     ) {
         return Err(AutomationError("artifact_not_expected"));
     }
+    prune_images(&state.0.directory, &database, bytes.len() as u64);
     atomic_write(
         &state.0.directory.join("images").join(format!("{id}.image")),
         &bytes,

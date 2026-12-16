@@ -133,7 +133,7 @@ async fn host_and_preflight_do_not_grant_wildcard_access() {
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{client::IntoClientRequest, Message},
@@ -2531,4 +2531,106 @@ async fn cancelled_original_remains_private_hash_verified_and_read_only_after_re
         .0,
         StatusCode::INTERNAL_SERVER_ERROR
     );
+}
+
+fn stored_run(id: &str, phase: &str) -> Value {
+    json!({
+        "run_id": id,
+        "task_id": "task-1",
+        "base_version_id": "version-1",
+        "prompt_sha256": format!("{:x}", Sha256::digest(id.as_bytes())),
+        "phase": phase,
+        "reason": null,
+        "owner": "owner",
+        "sha256": format!("{:x}", Sha256::digest(format!("retained-{id}").as_bytes())),
+        "mime_type": "image/png",
+        "image_id": format!("asset-{id}"),
+        "pre_submit_retryable": false,
+        "pre_submit_parked": false,
+        "resume_requests": [],
+        "pending_resume": null
+    })
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn artifact_endpoint_rejects_non_regular_image_handles() {
+    use std::os::unix::fs::symlink;
+    let digest = format!("{:x}", Sha256::digest(b""));
+    let mut run = stored_run("run-device", "completed");
+    run["sha256"] = json!(digest);
+    let database = json!({
+        "schema_version": 2,
+        "provider": "browser",
+        "extension_token": "fixture-browser-token",
+        "native_token": "fixture-native-token",
+        "access": [],
+        "runs": {"run-device": run}
+    });
+    let f = Fixture::with_database(Some(database)).await;
+    let path = f.dir.path().join("images/run-device.image");
+    symlink("/dev/null", &path).unwrap();
+    let (status, _) = f
+        .http(
+            "GET",
+            "/api/automation/runs/run-device/artifact",
+            &f.token,
+            json!(null),
+        )
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn artifact_delivery_prunes_oldest_finished_images_to_the_storage_cap() {
+    let database = json!({
+        "schema_version": 2,
+        "provider": "browser",
+        "extension_token": "fixture-browser-token",
+        "native_token": "fixture-native-token",
+        "access": [],
+        "runs": {
+            "run-old": stored_run("run-old", "completed"),
+            "run-mid": stored_run("run-mid", "cancelled"),
+            "run-new": stored_run("run-new", "completed")
+        }
+    });
+    let f = Fixture::with_database(Some(database)).await;
+    let images = f.dir.path().join("images");
+    let timestamp = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for (index, id) in ["run-old", "run-mid", "run-new"].into_iter().enumerate() {
+        let path = images.join(format!("{id}.image"));
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(100 * 1024 * 1024).unwrap();
+        file.set_modified(timestamp + Duration::from_secs(index as u64 * 10))
+            .unwrap();
+    }
+    let mut socket = f.ready().await;
+    assert_eq!(
+        f.http("POST", "/api/automation/runs", &f.token, start_request())
+            .await
+            .0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(read(&mut socket).await["type"], "start");
+    generating(&mut socket).await;
+    f.phase("generating").await;
+    let (bytes, _, message) = image();
+    socket
+        .send(Message::Text(message.to_string().into()))
+        .await
+        .unwrap();
+    f.phase("awaiting_import").await;
+    assert!(!images.join("run-old.image").exists());
+    assert!(images.join("run-mid.image").exists());
+    assert!(images.join("run-new.image").exists());
+    assert_eq!(std::fs::read(images.join("run-1.image")).unwrap(), bytes);
+    let total: u64 = std::fs::read_dir(&images)
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| entry.metadata().ok())
+        .filter(|metadata| metadata.is_file())
+        .map(|metadata| metadata.len())
+        .sum();
+    assert!(total <= entwurf_automation::MAX_IMAGE_STORAGE_BYTES);
 }

@@ -1,13 +1,20 @@
 use entwurf_core::{
     files,
     ingest::{hash_bytes, IngestOptions},
+    project::GeneratedImage,
     storage::{self, ProjectPaths},
-    workspace::Workspace,
+    workspace::{Workspace, MAX_GENERATED_IMAGES, MAX_GENERATED_TOTAL_BYTES},
 };
 use std::io::Cursor;
 fn png() -> Vec<u8> {
     let image =
         image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(3, 2, image::Rgb([20, 40, 60])));
+    let mut out = Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+fn png_rgb(rgb: [u8; 3]) -> Vec<u8> {
+    let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(3, 2, image::Rgb(rgb)));
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, image::ImageFormat::Png).unwrap();
     out.into_inner()
@@ -269,4 +276,150 @@ fn supported_image_formats_decode_and_same_run_cannot_change_bytes() {
             .unwrap();
         assert_eq!(s.project.generated_images.unwrap().len(), i + 1);
     }
+}
+
+#[test]
+fn generated_image_count_limit_allows_the_cap_and_rejects_the_next_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ws, task, base) = workspace(dir.path());
+    let prompt = "a".repeat(64);
+    let mut first = Vec::new();
+    for index in 0..MAX_GENERATED_IMAGES {
+        let index = index as u8;
+        let bytes = png_rgb([index, index.wrapping_mul(7), index.wrapping_mul(13)]);
+        if index == 0 {
+            first = bytes.clone();
+        }
+        let snapshot = ws
+            .import_generated_image(
+                &task,
+                &base,
+                &format!("run-{index}"),
+                &prompt,
+                &bytes,
+                &hash_bytes(&bytes),
+                "image/png",
+            )
+            .unwrap();
+        assert_eq!(
+            snapshot.project.generated_images.as_ref().unwrap().len(),
+            usize::from(index) + 1
+        );
+    }
+    assert_eq!(MAX_GENERATED_IMAGES, 64);
+    // Retrying an already retained delivery stays idempotent at the cap.
+    ws.import_generated_image(
+        &task,
+        &base,
+        "run-0",
+        &prompt,
+        &first,
+        &hash_bytes(&first),
+        "image/png",
+    )
+    .unwrap();
+    let overflow = png_rgb([255, 254, 253]);
+    let error = ws
+        .import_generated_image(
+            &task,
+            &base,
+            "run-overflow",
+            &prompt,
+            &overflow,
+            &hash_bytes(&overflow),
+            "image/png",
+        )
+        .unwrap_err();
+    assert!(
+        matches!(error, entwurf_core::EntwurfError::InvalidInput(_)),
+        "{error}"
+    );
+    assert_eq!(
+        ws.snapshot(None)
+            .unwrap()
+            .project
+            .generated_images
+            .unwrap()
+            .len(),
+        MAX_GENERATED_IMAGES
+    );
+}
+
+#[test]
+fn generated_image_total_byte_limit_allows_exact_cap_and_rejects_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ws, task, base) = workspace(dir.path());
+    let prompt = "a".repeat(64);
+    let bytes = png();
+    let new_len = bytes.len() as u64;
+    let max_each = 32 * 1024 * 1024u64;
+    assert_eq!(MAX_GENERATED_TOTAL_BYTES, 8 * max_each);
+    let mut sizes = vec![max_each; 7];
+    sizes.push(MAX_GENERATED_TOTAL_BYTES - new_len - 7 * max_each);
+    let paths = ProjectPaths::new(ws.root());
+    let mut project = ws.project().clone();
+    project.generated_images = Some(
+        sizes
+            .iter()
+            .enumerate()
+            .map(|(index, byte_len)| {
+                let digest = format!("{:064x}", index + 1);
+                GeneratedImage {
+                    id: format!("seed-{index}"),
+                    run_id: format!("seed-run-{index}"),
+                    task_id: task.clone(),
+                    base_version_id: base.clone(),
+                    prompt_sha256: prompt.clone(),
+                    sha256: digest.clone(),
+                    mime_type: "image/png".into(),
+                    stored_path: format!("generated/{digest}"),
+                    byte_len: *byte_len,
+                    width: 3,
+                    height: 2,
+                    created_at: chrono::Utc::now(),
+                    origin: "chatgpt_ui".into(),
+                }
+            })
+            .collect(),
+    );
+    storage::save_project(&paths, &project).unwrap();
+    drop(ws);
+    let mut ws = Workspace::open(dir.path().join("project")).unwrap();
+    let snapshot = ws
+        .import_generated_image(
+            &task,
+            &base,
+            "run-exact",
+            &prompt,
+            &bytes,
+            &hash_bytes(&bytes),
+            "image/png",
+        )
+        .unwrap();
+    assert_eq!(snapshot.project.generated_images.as_ref().unwrap().len(), 9);
+    let next = png_rgb([1, 2, 3]);
+    let error = ws
+        .import_generated_image(
+            &task,
+            &base,
+            "run-over",
+            &prompt,
+            &next,
+            &hash_bytes(&next),
+            "image/png",
+        )
+        .unwrap_err();
+    assert!(
+        matches!(error, entwurf_core::EntwurfError::InvalidInput(_)),
+        "{error}"
+    );
+    assert_eq!(
+        ws.snapshot(None)
+            .unwrap()
+            .project
+            .generated_images
+            .unwrap()
+            .len(),
+        9
+    );
 }
