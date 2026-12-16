@@ -24,12 +24,14 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); });
 
-function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGenerating?: boolean; provider?: string; capable?: boolean; missingText?: boolean } = {}) {
+function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGenerating?: boolean; deferFirst?: boolean; provider?: string; capable?: boolean; missingText?: boolean } = {}) {
   const snapshot = fixture();
-  const posts: Request[] = [], calls: string[] = [];
+  const posts: Request[] = [], calls: string[] = [], snapshots: unknown[] = [];
   const images: GeneratedImage[] = [];
   const retained = new Map<string, Uint8Array>();
   let cancelled = false;
+  let openFirst = () => {};
+  const firstGate = options.deferFirst ? new Promise<void>(resolve => { openFirst = resolve; }) : null;
   const client = { runtime: "native", available: true, call: vi.fn(async (name: string, input) => {
     calls.push(name);
     switch (name) {
@@ -71,6 +73,7 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
     const job = posts.at(-1)!;
     const meta = { ...job, reference_sha256: job.style_reference?.sha256, prompt_sha256: sha(job.prompt) };
     if (url.endsWith("/cancel")) cancelled = true;
+    if (firstGate && posts.length === 1 && url.endsWith("/runs")) await firstGate;
     if (cancelled) return Response.json({ ...meta, phase: "cancelled" });
     if (posts.length === 1 && options.firstGenerating) return Response.json({ ...meta, phase: "generating" });
     if (posts.length === 2 && options.failSecond) return Response.json({ ...meta, phase: "failed" });
@@ -82,18 +85,23 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
     return Response.json({ ...meta, phase: "completed", sha256: sha("A"), mime_type: "image/png" });
   }));
   let switchTask: (task: string) => void;
+  const runs: Promise<boolean>[] = [];
   function App() {
     const [state, setState] = useState(() => ({ ...snapshot, project: { ...snapshot.project, generated_images: [...images] } } as typeof snapshot));
     switchTask = task => setState(current => ({ ...current, selected_task_id: task }));
     const [locked, setLocked] = useState(false);
-    const run: Run = async (_, action) => {
-      setLocked(true);
-      try { await action(); return true; } finally { setLocked(false); }
+    const run: Run = (_, action) => {
+      const task = (async () => {
+        setLocked(true);
+        try { await action(); return true; } finally { setLocked(false); }
+      })();
+      runs.push(task);
+      return task;
     };
-    return <NoteHome client={client} snapshot={state} onSnapshot={setState} locked={locked} run={run} onTask={vi.fn()}/>;
+    return <NoteHome client={client} snapshot={state} onSnapshot={value => { snapshots.push(value); setState(value); }} locked={locked} run={run} onTask={vi.fn()}/>;
   }
   const view = render(<App/>);
-  return { posts, calls, view, retained, reopen: () => render(<App/>), switchTask: (id: string) => act(() => switchTask(id)) };
+  return { posts, calls, snapshots, runs, view, retained, reopen: () => render(<App/>), releaseFirst: () => openFirst(), switchTask: (id: string) => act(() => switchTask(id)) };
 }
 function prepare(format: string) {
   fireEvent.click(button(format));
@@ -206,6 +214,65 @@ it("cancellation halts the queue before the next sheet", async () => {
   fireEvent.click(button("停止生成"));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("已停止后续生成"), { timeout: 4000 });
   expect(posts).toHaveLength(1);
+});
+
+it("aborts an in-flight queue on unmount without submitting the next page or dropping the recoverable ticket", async () => {
+  const slot = "entwurf.study-session.v1:" + JSON.stringify(["project-1", "task-1", "version-1"]);
+  const { posts, view, reopen, snapshots, runs, releaseFirst } = start({ deferFirst: true });
+  prepare("课堂讲义");
+  fireEvent.click(button("生成讲义"));
+  await waitFor(() => expect(posts).toHaveLength(1));
+  const pending = JSON.parse(sessionStorage.getItem(slot)!);
+  expect(pending.ticket.run).toBe(posts[0].run_id);
+  expect(pending.edition.sheets).toHaveLength(3);
+  const before = snapshots.length;
+  view.unmount();
+  await act(async () => {
+    releaseFirst();
+    await runs[0];
+  });
+  expect(posts).toHaveLength(1);
+  expect(snapshots).toHaveLength(before);
+  const kept = JSON.parse(sessionStorage.getItem(slot)!);
+  expect(kept.ticket.run).toBe(posts[0].run_id);
+  expect(kept.edition.sheets[0].run).toBeUndefined();
+  reopen();
+  fireEvent.click(button("继续查看进度"));
+  await screen.findByText("课堂讲义 · 已保存 1 / 3 页");
+  expect(posts).toHaveLength(1);
+});
+
+it("keeps only the active run ticket when the compact session write also exceeds quota", async () => {
+  const original = Storage.prototype.setItem;
+  const writes: string[] = [];
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+    writes.push(value);
+    let parsed: { edition?: unknown } | undefined;
+    try { parsed = JSON.parse(value); } catch { /* non-JSON writes pass through */ }
+    if (parsed?.edition) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    return original.call(this, key, value);
+  });
+  try {
+    const { posts, view, reopen } = start({ pauseSecond: true });
+    prepare("课堂讲义");
+    fireEvent.click(button("生成讲义"));
+    await screen.findByRole("button", { name: "暂存并新建" });
+    expect(posts).toHaveLength(2);
+    const slot = "entwurf.study-session.v1:" + JSON.stringify(["project-1", "task-1", "version-1"]);
+    expect(JSON.parse(sessionStorage.getItem(slot)!)).toEqual({
+      ticket: expect.objectContaining({ run: posts[1].run_id, sheetId: "handout-2" }), edition: null,
+    });
+    expect(writes.some(value => value.includes(posts[1].run_id) && JSON.parse(value).edition === null)).toBe(true);
+    setItem.mockRestore();
+    view.unmount();
+    reopen();
+    expect(screen.getByText(/上次生成尚未确认/)).toBeVisible();
+    fireEvent.click(button("继续查看"));
+    await screen.findByText("图解笔记 · 共 1 页");
+    expect(posts).toHaveLength(2);
+  } finally {
+    setItem.mockRestore();
+  }
 });
 
 it("keeps inputs and offers pairing if a native or unknown provider is connected", async () => {
