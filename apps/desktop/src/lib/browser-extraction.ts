@@ -8,6 +8,45 @@ export interface Extraction {
   pages: ExtractionPage[]; diagnostics: { level: "info" | "warning" | "error"; code: string; message: string }[];
 }
 const asset = (path: string) => new URL(`${import.meta.env.BASE_URL}vendor/${path}`, location.origin).href;
+const TEXT_VIEW_EPSILON = 0.01;
+const finiteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+/**
+ * Decides whether a PDF.js text item's estimated glyph box belongs to the
+ * visible page area. `view` is `page.view` ([x0, y0, x1, y1] in unrotated user
+ * space, the normalised CropBox ∩ MediaBox), and PDF.js reports text
+ * transforms in that same unrotated space, so page rotation never needs to be
+ * applied again. Marked-content items, malformed views and unusable transforms
+ * are rejected; invalid dimensions or zero transform axes fall back to the
+ * baseline origin. Rejecting every item makes the caller render the visible
+ * page for OCR instead of importing clipped or hidden text.
+ */
+export function isTextItemVisible(item: unknown, view: unknown): boolean {
+  if (!item || typeof item !== "object" || !("str" in item) || typeof item.str !== "string") return false;
+  if (!Array.isArray(view) || view.length < 4) return false;
+  const [x0, y0, x1, y1] = view as unknown[];
+  if (!finiteNumber(x0) || !finiteNumber(y0) || !finiteNumber(x1) || !finiteNumber(y1) || x1 <= x0 || y1 <= y0) return false;
+  const inside = (x: number, y: number) => x >= x0 - TEXT_VIEW_EPSILON && x <= x1 + TEXT_VIEW_EPSILON && y >= y0 - TEXT_VIEW_EPSILON && y <= y1 + TEXT_VIEW_EPSILON;
+  const { transform, width, height, dir } = item as { transform?: unknown; width?: unknown; height?: unknown; dir?: unknown };
+  if (!Array.isArray(transform) || transform.length < 6) return false;
+  const [a, b, c, d, e, f] = transform as unknown[];
+  if (!finiteNumber(e) || !finiteNumber(f)) return false;
+  const baselineVisible = inside(e, f);
+  if (!finiteNumber(a) || !finiteNumber(b) || !finiteNumber(c) || !finiteNumber(d)) return baselineVisible;
+  if (!finiteNumber(width) || !finiteNumber(height) || width < 0 || height < 0) return baselineVisible;
+  const uLength = Math.hypot(a, b);
+  const vLength = Math.hypot(c, d);
+  if (!(uLength > 0) || !(vLength > 0) || !Number.isFinite(uLength) || !Number.isFinite(vLength)) return baselineVisible;
+  const ux = a / uLength, uy = b / uLength;
+  const vx = c / vLength, vy = d / vLength;
+  // Horizontal text advances along u with glyph height along v; vertical
+  // (ttb) text advances downward along -v with glyph width along u.
+  const [cx, cy] = dir === "ttb"
+    ? [e - vx * height / 2 + ux * width * 0.25, f - vy * height / 2 + uy * width * 0.25]
+    : [e + ux * width / 2 + vx * height * 0.25, f + uy * width / 2 + vy * height * 0.25];
+  if (!Number.isFinite(cx) || !Number.isFinite(cy)) return baselineVisible;
+  return inside(cx, cy);
+}
 function encodedJpegSize(bytes: Uint8Array): { width: number; height: number } | null {
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -84,7 +123,10 @@ export async function extractBinary(file: File, languages = "chi_sim+eng"): Prom
         const viewport = page.getViewport({ scale: 1 });
         region = { ...region, width: Math.round(viewport.width * 1000), height: Math.round(viewport.height * 1000) };
         const content = await page.getTextContent();
-        let text = content.items.map(item => "str" in item ? `${item.str}${item.hasEOL ? "\n" : " "}` : "").join("").trim();
+        const pageView = page.view;
+        // PDF.js only drops glyphs whose baseline start lies outside page.view;
+        // keep items whose estimated glyph box is actually inside the visible area.
+        let text = content.items.filter(item => isTextItemVisible(item, pageView)).map(item => "str" in item ? `${item.str}${item.hasEOL ? "\n" : " "}` : "").join("").trim();
         let isOcr = false;
         if (!text) {
           const canvas = document.createElement("canvas"); const renderViewport = page.getViewport({ scale: 2 });
