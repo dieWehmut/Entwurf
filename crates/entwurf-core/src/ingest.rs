@@ -101,12 +101,10 @@ impl IngestReport {
             ir.nodes.extend(source.nodes);
         }
         // Report-wide notices (for example duplicate selections) also survive serialization.
+        // A source that already owns a diagnostic keeps it on that source only.
         for d in &self.diagnostics {
             let note = diagnostic_note(d);
-            // PDF page numbers are local to their file. import_paths also
-            // aggregates each source's diagnostics in the report.
-            if d.code == "pdf_page_text_empty" && ir.sources.iter().any(|s| s.notes.contains(&note))
-            {
+            if ir.sources.iter().any(|s| s.notes.contains(&note)) {
                 continue;
             }
             if let Some(source) = ir.sources.first_mut() {
