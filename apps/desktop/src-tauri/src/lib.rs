@@ -451,6 +451,16 @@ fn pdf_name(header: Option<&str>) -> String {
             !s.chars()
                 .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
         })
+        .filter(|s| {
+            let stem = s.split('.').next().unwrap_or_default().to_ascii_uppercase();
+            let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                || ["COM", "LPT"].iter().any(|prefix| {
+                    stem.strip_prefix(prefix).is_some_and(|tail| {
+                        tail.len() == 1 && matches!(tail.as_bytes()[0], b'1'..=b'9')
+                    })
+                });
+            s.len() <= 255 && !reserved
+        })
         .unwrap_or_else(|| fallback.to_owned())
 }
 
