@@ -107,3 +107,15 @@ it("returns a successful note import even when cleanup fails", async () => {
   expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ command: "import_sources", args: { taskId: "task-a", paths: ["/uploads/note"] } });
   expect(JSON.parse(fetcher.mock.calls[2][1].body)).toEqual({ command: "discard_uploads", args: { paths: ["/uploads/note"] } });
 });
+
+it("rejects empty, excessive, or non-portable source files before uploading", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  const client = createHttpClient({ session_token: "secret" } as never);
+  await expect(client.call("choose_sources", { files: [new File([], "空.pdf")] })).rejects.toThrow("不能添加空文件：空.pdf");
+  const many = Array.from({ length: 65 }, (_, index) => new File(["x"], `note-${index}.md`));
+  await expect(client.call("choose_sources", { files: many })).rejects.toThrow("一次最多添加 64 个资料文件。");
+  await expect(client.call("choose_sources", { files: [new File(["x"], "问题?.pdf")] })).rejects.toThrow("文件名不能用于本机保存：问题?.pdf");
+  await expect(client.call("choose_sources", { files: [new File(["x"], "CON.pdf")] })).rejects.toThrow("文件名不能用于本机保存：CON.pdf");
+  expect(fetcher).not.toHaveBeenCalled();
+});

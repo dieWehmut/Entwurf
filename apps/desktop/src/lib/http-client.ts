@@ -5,6 +5,16 @@ import { chooseFiles, chooseJson, download, sourceAccept } from "./web-files";
 // restored from it; the server session identity must belong to this document.
 const documentClientId = crypto.randomUUID();
 const selectionKey = "entwurf.http-selection.v1";
+function portableUploadName(name: string): boolean {
+  const stem = (name.split(".")[0] ?? "").toUpperCase();
+  const reserved = ["CON", "PRN", "AUX", "NUL"].includes(stem) ||
+    ["COM", "LPT"].some(prefix => stem.startsWith(prefix) && /^[1-9]$/.test(stem.slice(prefix.length)));
+  return !!name && new TextEncoder().encode(name).length <= 240 && !reserved && !/[. ]$/.test(name) &&
+    ![...name].some(ch => {
+      const code = ch.codePointAt(0)!;
+      return code < 0x20 || (code >= 0x7f && code <= 0x9f) || /[\\/:*?"<>|]/.test(ch);
+    });
+}
 function clearHttpSelection() {
   try { sessionStorage.removeItem(selectionKey); } catch { /* Storage may be unavailable. */ }
 }
@@ -93,7 +103,12 @@ export function createHttpClient(initial: Capabilities & { session_token: string
       case "choose_sources": {
         const files = (args as Commands["choose_sources"][0])?.files ?? await chooseFiles(sourceAccept, true);
         if (!files.length) return [];
+        if (files.length > 64) throw new Error("一次最多添加 64 个资料文件。");
+        const empty = files.find(file => file.size === 0);
+        if (empty) throw new Error(`不能添加空文件：${empty.name}`);
         if (files.some(file => file.size > 32 * 1024 * 1024)) throw new Error("每个资料文件不得超过 32 MiB。");
+        const invalidName = files.find(file => !portableUploadName(file.name));
+        if (invalidName) throw new Error(`文件名不能用于本机保存：${invalidName.name}。请改名后重试。`);
         const body = new FormData(); for (const file of files) body.append("files", file);
         const result = await request("/api/uploads", { method: "POST", body }) as { path: string }[];
         return result.map(file => file.path);
