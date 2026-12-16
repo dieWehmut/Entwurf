@@ -1,3 +1,4 @@
+import type { PDFPageProxy } from "pdfjs-dist";
 interface ExtractionPage {
   page: number | null; text: string; engine: "pdfjs" | "tesseract.js"; is_ocr: boolean;
   region: { left: number; top: number; width: number; height: number; unit: "pdf_millipoints" | "pixels" };
@@ -66,19 +67,17 @@ export async function extractBinary(file: File, languages = "chi_sim+eng"): Prom
   }
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = asset("pdfjs/pdf.worker.min.mjs");
-  let pdf;
-  try {
-    pdf = await pdfjs.getDocument({ data: bytes, cMapUrl: asset("pdfjs/cmaps/"), cMapPacked: true, standardFontDataUrl: asset("pdfjs/standard_fonts/"), wasmUrl: asset("pdfjs/wasm/") }).promise;
-  } catch (error) {
+  const pdf = await pdfjs.getDocument({ data: bytes, cMapUrl: asset("pdfjs/cmaps/"), cMapPacked: true, standardFontDataUrl: asset("pdfjs/standard_fonts/"), wasmUrl: asset("pdfjs/wasm/") }).promise.catch((error: unknown) => {
     extraction.page_count = 0;
     extraction.diagnostics.push({ level: "error", code: "pdf_open_failed", message: `无法打开 PDF：${String(error)}` });
-    return extraction;
-  }
+    return null;
+  });
+  if (!pdf) return extraction;
   extraction.page_count = pdf.numPages;
   try {
     // Keep the engine's initial reported range stable throughout extraction.
     for (let number = 1; number <= extraction.page_count; number++) {
-      let page: Awaited<ReturnType<typeof pdf.getPage>> | undefined;
+      let page: PDFPageProxy | undefined;
       let region = { left: 0, top: 0, width: 1, height: 1, unit: "pdf_millipoints" as const };
       try {
         page = await pdf.getPage(number);
