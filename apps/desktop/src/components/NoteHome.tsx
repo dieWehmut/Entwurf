@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, BookOpen, BookOpenText, ClipboardList, FileText, Image, ImagePlus, Leaf, Library, LoaderCircle, MoonStar, Network, Paperclip, RotateCw, Square, Waves, X } from "lucide-react";
 import type { Run } from "../App";
 import { errorMessage, type WorkspaceClient, type WorkspaceSnapshot } from "../lib/workspace";
@@ -7,6 +7,7 @@ import { pairAutomation } from "../lib/automation";
 import { readStyleReference, type StyleReference } from "../lib/style-reference";
 import { filename } from "../lib/note-generation";
 import type { StudyFormat } from "../lib/study-edition";
+import { clearNoteDraft, readNoteDraft, saveNoteDraft, type NoteDraftTarget } from "../lib/note-draft";
 import { noteLibrary } from "../lib/note-library";
 import { noteStyles } from "../lib/note-styles";
 import { BookBinding } from "./BookBinding";
@@ -41,27 +42,96 @@ interface Props {
   onTask: () => void;
 }
 export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked, onTask }: Props) {
-  const [instruction, setInstruction] = useState("");
+  const draftTarget = useMemo<NoteDraftTarget | null>(() =>
+    snapshot?.project.id && snapshot.selected_task_id ? { project: snapshot.project.id, task: snapshot.selected_task_id } : null,
+    [snapshot?.project.id, snapshot?.selected_task_id]);
+  const draftSlot = draftTarget ? JSON.stringify([draftTarget.project, draftTarget.task]) : "";
+  const [initialDraft] = useState(() => startBlank ? null : readNoteDraft(draftTarget));
+  const [instruction, setInstruction] = useState(initialDraft?.instruction ?? "");
   const [sample, setSample] = useState<StyleReference | null>(null);
   const referencePicker = useRef<HTMLInputElement>(null);
   const [paths, setPaths] = useState<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [styleId, setStyleId] = useState(initialStyle);
-  const [custom, setCustom] = useState("");
+  const [custom, setCustom] = useState(initialDraft?.custom ?? "");
   const [menu, setMenu] = useState(false);
   const [binding, setBinding] = useState(false);
   const [picker, setPicker] = useState(false);
-  const [format, setFormat] = useState<StudyFormat>("note");
-  const [customCount, setCustomCount] = useState<number | null>(null);
+  const [format, setFormat] = useState<StudyFormat>(initialDraft?.format ?? "note");
+  const [customCount, setCustomCount] = useState<number | null>(initialDraft?.customCount ?? null);
+  const [loadedSlot, setLoadedSlot] = useState(draftSlot);
   const draft = useRef(0);
+  const targetRef = useRef(draftTarget);
+  targetRef.current = draftTarget;
+  const loadedTarget = useRef(draftTarget);
+  const migratedFrom = useRef<NoteDraftTarget | null>(null);
+  const submitOrigin = useRef<NoteDraftTarget | null>(null);
   const clearDraft = useCallback(() => {
     draft.current++;
     setSample(null); setPaths([]); setFiles([]); setSelected([]); setInstruction("");
     setCustomCount(null); setCustom(""); setPicker(false); setBinding(false); setMenu(false);
   }, []);
+  const leaveDraft = useCallback(() => {
+    draft.current++;
+    const next = targetRef.current;
+    const previous = loadedTarget.current;
+    // A revision change clears the draft; navigating to another task restores
+    // that task's own saved draft when one exists.
+    const sameTarget = !!previous && !!next && previous.project === next.project && previous.task === next.task;
+    const saved = next && !sameTarget ? readNoteDraft(next) : null;
+    setSample(null); setPaths([]); setFiles([]); setSelected([]);
+    setInstruction(saved?.instruction ?? ""); setCustomCount(saved?.customCount ?? null); setCustom(saved?.custom ?? "");
+    if (saved) setFormat(saved.format);
+    setPicker(false); setBinding(false); setMenu(false);
+    loadedTarget.current = next;
+    migratedFrom.current = null;
+    setLoadedSlot(next ? JSON.stringify([next.project, next.task]) : "");
+  }, []);
+  const discardDraft = useCallback(() => {
+    clearDraft(); setFormat("note");
+    const current = targetRef.current;
+    if (current) clearNoteDraft(current);
+    if (migratedFrom.current) { clearNoteDraft(migratedFrom.current); migratedFrom.current = null; }
+    loadedTarget.current = current;
+    setLoadedSlot(current ? JSON.stringify([current.project, current.task]) : "");
+  }, [clearDraft]);
+  const submittedDraft = useCallback(() => {
+    const origin = submitOrigin.current;
+    if (origin) clearNoteDraft(origin);
+    if (migratedFrom.current) { clearNoteDraft(migratedFrom.current); migratedFrom.current = null; }
+    submitOrigin.current = null;
+    // Keep the chosen reference and attachments available for review and
+    // continuation, but forget the submitted composer text right away.
+    draft.current++;
+    setInstruction(""); setCustomCount(null); setCustom(""); setFormat("note");
+    setMenu(false); setPicker(false); setBinding(false);
+    const current = targetRef.current;
+    if (current) clearNoteDraft(current);
+    loadedTarget.current = current;
+    setLoadedSlot(current ? JSON.stringify([current.project, current.task]) : "");
+  }, []);
   const { edition, parked, active, progress, issue, setup, execute, importPage, reset, resume, setIssue, setSetup } =
-    useStudyEdition({ startBlank, client, snapshot, onSnapshot, onLeave: clearDraft, run, locked });
+    useStudyEdition({ startBlank, client, snapshot, onSnapshot, onLeave: leaveDraft, onSubmitted: submittedDraft, run, locked });
+  useLayoutEffect(() => {
+    if (loadedSlot === draftSlot) return;
+    // A submit checkpoint switches to the new task without onLeave. Keep the
+    // in-progress input and move its draft to the new task.
+    const previous = loadedTarget.current;
+    if (previous && draftTarget && (previous.project !== draftTarget.project || previous.task !== draftTarget.task)) {
+      migratedFrom.current = previous;
+    }
+    loadedTarget.current = draftTarget;
+    setLoadedSlot(draftSlot);
+  }, [draftSlot, draftTarget, loadedSlot]);
+  const draftReady = loadedSlot === draftSlot;
+  useEffect(() => {
+    if (!draftReady || !draftTarget) return;
+    if (saveNoteDraft(draftTarget, { instruction, format, custom, customCount }) && migratedFrom.current) {
+      clearNoteDraft(migratedFrom.current);
+      migratedFrom.current = null;
+    }
+  }, [draftReady, draftTarget, draftSlot, instruction, format, custom, customCount]);
   const text = useRef<HTMLTextAreaElement>(null);
   const more = useRef<HTMLDivElement>(null);
   const library = useMemo(() => noteLibrary(snapshot), [snapshot]);
@@ -132,11 +202,12 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
       setIssue("资料库已更新，请重新选择本次资料。"); setPicker(true); return;
     }
     setMenu(false);
+    if (!active) submitOrigin.current = draftTarget;
     void execute(active ? undefined : { instruction, sources, paths, files, styleId, custom, format, count }, manual,
       active ? undefined : sample ?? undefined);
   }
   function newNote() {
-    reset(); clearDraft();
+    reset(); discardDraft();
     requestAnimationFrame(() => text.current?.focus());
   }
   function stop() {

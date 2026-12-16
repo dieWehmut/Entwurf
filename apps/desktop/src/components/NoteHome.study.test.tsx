@@ -7,6 +7,7 @@ import { fixture } from "../../tests/protocol-fixture";
 import type { Run } from "../App";
 import type { WorkspaceClient } from "../lib/workspace";
 import type { GeneratedImage } from "../lib/types";
+import { noteDraftKey, readNoteDraft } from "../lib/note-draft";
 import { NoteHome } from "./NoteHome";
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -181,6 +182,42 @@ it("parks a pending web result without resubmitting and resumes it by the same I
   fireEvent.click(button("继续查看进度"));
   await screen.findByText("课堂讲义 · 已保存 2 / 3 页");
   expect(posts).toHaveLength(2);
+});
+
+it("restores an in-progress note draft with its format and page count after reopening the note view", () => {
+  const target = { project: "project-1", task: "task-1" };
+  const { posts, view, reopen } = start();
+  prepare("课堂讲义");
+  fireEvent.change(count(), { target: { value: "6" } });
+  expect(readNoteDraft(target)).toEqual({ instruction: "本地验证：月相", format: "handout", custom: "", customCount: 6 });
+  view.unmount();
+  reopen();
+  expect(button("课堂讲义")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByLabelText("笔记内容")).toHaveValue("本地验证：月相");
+  expect(count()).toHaveValue("6");
+  expect(posts).toHaveLength(0);
+});
+
+it("clears the saved draft after a successful prepared submission and an explicit new note", async () => {
+  const target = { project: "project-1", task: "task-1" };
+  const { posts } = start();
+  prepare("思维导图");
+  expect(readNoteDraft(target)).toEqual({ instruction: "本地验证：月相", format: "mind-map", custom: "", customCount: null });
+  fireEvent.click(button("从网页逐页导入"));
+  await screen.findByRole("button", { name: "复制要求" });
+  expect(readNoteDraft(target)).toBeNull();
+  fireEvent.click(button("新笔记"));
+  expect(screen.getByLabelText("笔记内容")).toHaveValue("");
+  expect(readNoteDraft(target)).toBeNull();
+  expect(posts).toHaveLength(0);
+});
+
+it("ignores malformed saved drafts without losing the note composer", () => {
+  localStorage.setItem(noteDraftKey({ project: "project-1", task: "task-1" }, "note"), "{not json");
+  const { posts } = start();
+  expect(screen.getByLabelText("笔记内容")).toHaveValue("");
+  expect(button("生成图片")).toBeDisabled();
+  expect(posts).toHaveLength(0);
 });
 
 it("clears an unsubmitted draft and reference after a task change within one project", async () => {

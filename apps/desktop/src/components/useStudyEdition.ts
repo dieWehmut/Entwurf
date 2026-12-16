@@ -25,6 +25,7 @@ interface Options {
   snapshot: WorkspaceSnapshot | null;
   onSnapshot: (value: WorkspaceSnapshot) => void;
   onLeave: () => void;
+  onSubmitted?: () => void;
   run: Run;
   locked: boolean;
 }
@@ -140,7 +141,7 @@ function sameSelection(a: WorkspaceSnapshot | null, b: WorkspaceSnapshot | null)
     a?.current_version?.id === b?.current_version?.id;
 }
 
-export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, onLeave, run, locked }: Options) {
+export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, onLeave, onSubmitted, run, locked }: Options) {
   const slot = slotFor(snapshot);
   const [session, setSession] = useState(() => readSession(slot));
   const [parkedSlot, setParkedSlot] = useState(startBlank ? slot : "");
@@ -318,6 +319,7 @@ export function useStudyEdition({ startBlank, client, snapshot, onSnapshot, onLe
               ...(reference && { referenceHash: reference.sha256 }), notices: prepared.notices };
             if (!mounted.current || selection.current !== owner) return;
             saveProgress({ edition: current, ticket: null });
+            onSubmitted?.();
             // Stop before any external submission so a missing page or a
             // reference attachment can be reviewed in this edition first.
             if (reference || prepared.notices.length) return;
