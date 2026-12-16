@@ -18,7 +18,18 @@ export function SourcesPage({ snapshot, client, run, locked, onCreateTask }: Pro
   const changeStyle = (patch: Partial<StyleSpec>) => setStyleDraft({ ...style, ...patch });
   return <div className="workspace-stack"><section className="panel"><h2>导入资料</h2><p className="muted">知识资料用于解析与来源追溯；风格参考图仅保存到风格，不进入知识正文。</p>
     <div className="workspace-toolbar"><label>用途<select disabled={locked} aria-label="导入用途" value={role} onChange={e => setRole(e.target.value)}><option value="knowledge">知识来源 · PDF / Markdown / LaTeX / 图片 OCR</option><option value="style">风格参考图 · 不做知识 OCR</option></select></label>
-    <button className="primary-button" disabled={locked || !!styleDraft || (role === "knowledge" && !taskId)} onClick={() => { void run("导入资料", async () => { const paths = await client.call("choose_sources", undefined); if (!paths.length) return; return role === "style" ? client.call("import_style_images", { paths }) : client.call("import_sources", { paths, taskId: taskId! }); }); }}>选择本机文件并导入</button></div>
+    <button className="primary-button" disabled={locked || !!styleDraft || (role === "knowledge" && !taskId)} onClick={() => { void run("导入资料", async () => {
+      const paths = await client.call("choose_sources", undefined);
+      if (!paths.length) return;
+      try {
+        return role === "style"
+          ? await client.call("import_style_images", { paths })
+          : await client.call("import_sources", { paths, taskId: taskId! });
+      } catch (error) {
+        await client.call("discard_uploads", { paths }).catch(() => undefined);
+        throw error;
+      }
+    }); }}>选择本机文件并导入</button></div>
     {!taskId && <p className="empty-note">导入知识资料前请先创建任务。</p>}
     {version?.ir.sources.map(source => <article className="source-record" key={source.id}><strong>{source.original_name}</strong><p>{source.kind} · {source.byte_len.toLocaleString()} bytes</p><p className="path-text">项目内路径：{source.stored_path}</p><p className="path-text">SHA-256：{source.content_hash}</p>{source.notes.map((note, index) => <p className="muted" key={index}>{note}</p>)}<button className="secondary-button" disabled={locked} onClick={() => { void run("重新解析原件", () => client.call("reimport_source", { taskId: taskId!, baseVersionId: version.id, sourceId: source.id })); }}>重新解析原件</button></article>)}
     {!version?.ir.sources.length && <p className="empty-note">当前任务还没有知识来源。</p>}

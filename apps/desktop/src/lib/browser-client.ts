@@ -47,6 +47,9 @@ export function createBrowserClient(): WorkspaceClient {
       case "choose_sources": {
         const selected = (args as Commands["choose_sources"][0])?.files ?? await chooseFiles(sourceAccept, true);
         if (!selected.length) return [];
+        if (selected.length > 64) throw new Error("一次最多添加 64 个资料文件。");
+        const empty = selected.find(file => file.size === 0);
+        if (empty) throw new Error(`不能添加空文件：${empty.name}`);
         if (selected.some(file => file.size > 32 * 1024 * 1024)) throw new Error("每个资料文件不得超过 32 MiB。");
         const token = crypto.randomUUID();
         const files = await Promise.all(selected.map(async (file, index) => ({ path: `/uploads/${token}/${index}/${file.name.replaceAll(/[\\/]/g, "_")}`, bytes: new Uint8Array(await file.arrayBuffer()) })));
@@ -63,17 +66,26 @@ export function createBrowserClient(): WorkspaceClient {
       }
       case "import_sources": {
         const { paths, taskId } = args as Commands["import_sources"][0];
-        const snapshot = await invoke<WorkspaceSnapshot>("workspace_snapshot", { taskId });
-        const { extractBinary } = await import("./browser-extraction");
-        for (const path of paths) {
-          const file = selectedFiles.get(path);
-          if (!file) continue;
-          const extraction = await extractBinary(file, snapshot.project.settings.ocr_languages);
-          if (extraction) await invoke("register_extraction", { path, extraction });
+        const cleanupPaths = paths.filter(path => selectedFiles.has(path));
+        try {
+          try {
+            const snapshot = await invoke<WorkspaceSnapshot>("workspace_snapshot", { taskId });
+            const { extractBinary } = await import("./browser-extraction");
+            for (const path of paths) {
+              const file = selectedFiles.get(path);
+              if (!file) continue;
+              const extraction = await extractBinary(file, snapshot.project.settings.ocr_languages);
+              if (extraction) await invoke("register_extraction", { path, extraction });
+            }
+          } catch (error) {
+            await request({ type: "upload", files: [], cleanupPaths }).catch(() => undefined);
+            throw error;
+          }
+          const result = await request({ type: "call", command, args, cleanupPaths });
+          return result;
+        } finally {
+          cleanupPaths.forEach(path => selectedFiles.delete(path));
         }
-        const result = await invoke(command, args);
-        paths.forEach(path => selectedFiles.delete(path));
-        return result;
       }
       case "reimport_source": {
         const { taskId, sourceId } = args as Commands["reimport_source"][0];
@@ -93,9 +105,14 @@ export function createBrowserClient(): WorkspaceClient {
         return invoke(command, args);
       }
       case "import_style_images": {
-        const result = await invoke(command, args);
-        (args as Commands["import_style_images"][0]).paths.forEach(path => selectedFiles.delete(path));
-        return result;
+        const { paths } = args as Commands["import_style_images"][0];
+        const cleanupPaths = paths.filter(path => selectedFiles.has(path));
+        try {
+          const result = await request({ type: "call", command, args, cleanupPaths });
+          return result;
+        } finally {
+          cleanupPaths.forEach(path => selectedFiles.delete(path));
+        }
       }
       case "choose_ir_file": case "choose_result_file": return chooseJson();
       case "copy_prompt": {
