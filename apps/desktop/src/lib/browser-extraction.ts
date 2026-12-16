@@ -93,7 +93,7 @@ export async function extractBinary(file: File, languages = "chi_sim+eng"): Prom
           text = await recognize(canvas, languages); isOcr = true;
         }
         extraction.pages.push({ page: number, text, engine: isOcr ? "tesseract.js" : "pdfjs", is_ocr: isOcr, region });
-        if (!text.trim()) extraction.diagnostics.push({ level: "info", code: "empty_page", message: `第 ${number} 页未提取到文字，需要人工核对。` });
+        if (!text.trim()) extraction.diagnostics.push({ level: "info", code: "pdf_page_text_empty", message: `第 ${number} 页未提取到文字，需要人工核对。` });
       } catch (error) {
         extraction.pages.push({ page: number, text: "", engine: "pdfjs", is_ocr: false, region });
         extraction.diagnostics.push({ level: "error", code: "page_extraction_failed", message: `第 ${number} 页解析失败：${String(error)}` });
