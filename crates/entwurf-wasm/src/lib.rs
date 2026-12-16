@@ -146,10 +146,17 @@ pub fn browser_call(command: &str, args_json: &str) -> Result<String, JsValue> {
                 .into_iter()
                 .filter(|p| p.starts_with("/projects/") && p.ends_with("/project.json"))
             {
-                let root = PathBuf::from(&path).parent().unwrap().to_path_buf();
-                let project = entwurf_core::storage::load_project(
+                let Some(root) = PathBuf::from(&path).parent().map(|parent| parent.to_path_buf())
+                else {
+                    continue;
+                };
+                // Listing is read-only: validate the mirror without repairing or
+                // writing files, and skip corrupt projects individually.
+                let Ok(Some(project)) = entwurf_core::storage::read_project_mirror(
                     &entwurf_core::storage::ProjectPaths::new(&root),
-                )?;
+                ) else {
+                    continue;
+                };
                 projects.push(json!({"root":root,"name":project.name,"id":project.id}));
             }
             return Ok(Value::Array(projects));

@@ -20,4 +20,5 @@ if [[ "${1:-}" == "--test" ]]; then
   node crates/entwurf-wasm/tests/smoke.cjs
   node crates/entwurf-wasm/tests/blank-pdf.cjs
   node crates/entwurf-wasm/tests/generated-images.cjs
+  node crates/entwurf-wasm/tests/project-list.cjs
 fi
