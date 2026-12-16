@@ -111,7 +111,7 @@ export function StudyReview({ client, snapshot, edition, progress, locked, recov
           <strong title={selected.title}>{selected.title}</strong>
         </div> : <span className="study-saved"><Check size={16}/>原图已保存</span>}
         {!progress && !recovering && <button type="button" className="study-bind" disabled={locked} onClick={onBook}>合并成册</button>}
-        {!progress && <StudyPdfButton client={client} title={title} pages={pages}
+        {!progress && <StudyPdfButton key={`${title}:${pages.map(page => page.image.id).join(",")}`} client={client} title={title} pages={pages}
           disabled={locked} label={complete ? "下载 PDF" : `下载已保存的 ${pages.length} 页`}/>}
       </div>
       <NoteImage key={selected.image.id} client={client} image={selected.image} />

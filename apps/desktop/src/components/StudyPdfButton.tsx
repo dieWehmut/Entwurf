@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, LoaderCircle } from "lucide-react";
 import { assembleBook, maxBookBytes, saveStudyPdf } from "../lib/study-edition";
 import type { GeneratedImage } from "../lib/types";
@@ -31,6 +31,7 @@ export function StudyPdfButton({ title, client, pages, label = "下载 PDF", dis
   const [saved, setSaved] = useState("");
   const inFlight = useRef<AbortController | null>(null);
   const [canStop, setCanStop] = useState(false);
+  useEffect(() => () => { inFlight.current?.abort(); }, []);
   async function save() {
     if (inFlight.current || disabled || !pages.length) return;
     const controller = new AbortController();

@@ -228,7 +228,7 @@ export async function assembleBook(title: string, count: number, read: (index: n
     await image.embed();
     if (numbers) {
       const label = (i + 1) + " / " + count;
-      page.drawText(label, { x: (w - numbers.widthOfTextAtSize(label, 9)) / 2, y: 16,
+      page.drawText(label, { x: (w - numbers.widthOfTextAtSize(label, 9)) / 2, y: gutter,
         size: 9, font: numbers, color: grayscale(0.32) });
     }
     context.assign(bookmarks[i], context.obj({
@@ -248,8 +248,9 @@ export async function assembleBook(title: string, count: number, read: (index: n
 }
 
 export async function saveStudyPdf(title: string, pdf: Blob): Promise<string | null> {
-  const name = short(title.replace(/[\u0000-\u001f<>:"/\\|?*]/g, " ").replace(/\.pdf$/i, ""), 72)
-    .replace(/[. ]+$/, "") || "学习资料";
+  const base = title.replace(/[\u0000-\u001f<>:"/\\|?*]/g, " ")
+    .replace(/[. ]+$/, "").replace(/\.pdf$/i, "").replace(/[. ]+$/, "");
+  const name = short(base, 72).replace(/[. ]+$/, "") || "学习资料";
   const filename = (/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name) ? "_" : "") + name + ".pdf";
   if (pdf.type !== "application/pdf" || !pdf.size || pdf.size > 256 * 1024 * 1024) throw new Error("PDF 无效或过大，请分册导出。");
   if ("__TAURI_INTERNALS__" in window) {
