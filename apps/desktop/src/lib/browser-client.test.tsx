@@ -97,7 +97,7 @@ describe("browser import upload cleanup", () => {
     expect(messages.at(-1)).toMatchObject({ type: "upload", files: [], cleanupPaths: [] });
   });
 
-  it("passes cleanupPaths on a failed worker import and does not double-clean", async () => {
+  it("passes cleanupPaths on a failed worker import and retries through discard_uploads", async () => {
     const snapshot = fixture();
     const { client, messages } = setupBrowser(message => {
       if (message.type === "upload") return null;
@@ -112,17 +112,22 @@ describe("browser import upload cleanup", () => {
 
     const importMessage = messages.find(message => message.command === "import_sources");
     expect(importMessage?.cleanupPaths).toEqual([path]);
-    expect(messages.filter(message => message.type === "upload")).toHaveLength(1);
+    const cleanupUploads = messages.filter(message => message.type === "upload" && message.files?.length === 0);
+    expect(cleanupUploads).toHaveLength(1);
+    expect(cleanupUploads[0].cleanupPaths).toEqual([path]);
 
+    await expect(client.call("discard_uploads", { paths: [path] })).resolves.toBeNull();
+    expect(messages.at(-1)).toMatchObject({ type: "upload", files: [], cleanupPaths: [path] });
     await client.call("discard_uploads", { paths: [path] });
     expect(messages.at(-1)).toMatchObject({ type: "upload", files: [], cleanupPaths: [] });
   });
 
-  it("cleans staged uploads when import_sources fails before the worker call", async () => {
+  it("retains staged uploads when pre-worker cleanup fails and lets discard_uploads retry", async () => {
     const snapshot = fixture();
     const original = new Error("extract failed");
+    let failCleanup = true;
     const { client, messages } = setupBrowser(message => {
-      if (message.type === "upload" && message.files?.length === 0 && message.cleanupPaths?.length) throw new Error("cleanup failed");
+      if (message.type === "upload" && message.files?.length === 0 && failCleanup) throw new Error("cleanup failed");
       if (message.type === "upload") return null;
       if (message.command === "workspace_snapshot") return snapshot;
       return null;
@@ -132,15 +137,41 @@ describe("browser import upload cleanup", () => {
     const [path] = await client.call("choose_sources", { files: [domFile("损坏.pdf")] });
     await expect(client.call("import_sources", { taskId: snapshot.selected_task_id!, paths: [path] })).rejects.toBe(original);
 
-    const cleanupMessage = messages.find(message => message.type === "upload" && message.files?.length === 0);
-    expect(cleanupMessage?.cleanupPaths).toEqual([path]);
+    const cleanupUploads = () => messages.filter(message => message.type === "upload" && message.files?.length === 0);
+    expect(cleanupUploads()).toHaveLength(1);
+    expect(cleanupUploads()[0].cleanupPaths).toEqual([path]);
     expect(messages.some(message => message.command === "import_sources")).toBe(false);
 
+    await expect(client.call("discard_uploads", { paths: [path] })).rejects.toThrow("cleanup failed");
+    expect(cleanupUploads().at(-1)?.cleanupPaths).toEqual([path]);
+
+    failCleanup = false;
+    await expect(client.call("discard_uploads", { paths: [path] })).resolves.toBeNull();
+    expect(cleanupUploads().at(-1)?.cleanupPaths).toEqual([path]);
     await client.call("discard_uploads", { paths: [path] });
-    expect(messages.at(-1)).toMatchObject({ type: "upload", files: [], cleanupPaths: [] });
+    expect(cleanupUploads().at(-1)?.cleanupPaths).toEqual([]);
   });
 
-  it("passes cleanupPaths for style images, returns the result, and clears ownership on failure", async () => {
+  it("retains ownership when register_extraction fails before the worker import", async () => {
+    const snapshot = fixture();
+    const { client, messages } = setupBrowser(message => {
+      if (message.type === "upload") return null;
+      if (message.command === "workspace_snapshot") return snapshot;
+      if (message.command === "register_extraction") throw new Error("register failed");
+      return null;
+    });
+    mockExtractBinary.mockResolvedValue({ schema_version: 1, source_sha256: "0".repeat(64), source_kind: "pdf", page_count: 1, pages: [], diagnostics: [] });
+
+    const [path] = await client.call("choose_sources", { files: [domFile("扫描.pdf")] });
+    await expect(client.call("import_sources", { taskId: snapshot.selected_task_id!, paths: [path] })).rejects.toThrow("register failed");
+
+    expect(messages.some(message => message.command === "import_sources")).toBe(false);
+    expect(messages.filter(message => message.type === "upload" && message.files?.length === 0).at(-1)?.cleanupPaths).toEqual([path]);
+    await client.call("discard_uploads", { paths: [path] });
+    expect(messages.at(-1)).toMatchObject({ type: "upload", files: [], cleanupPaths: [path] });
+  });
+
+  it("passes cleanupPaths for style images, returns the result, and keeps ownership for discard_uploads after failure", async () => {
     const snapshot = fixture();
     let failStyle = false;
     const { client, messages } = setupBrowser(message => {
@@ -155,12 +186,17 @@ describe("browser import upload cleanup", () => {
     const [path] = await client.call("choose_sources", { files: [domFile("风格.png")] });
     await expect(client.call("import_style_images", { paths: [path] })).resolves.toEqual(snapshot);
     expect(messages.find(message => message.command === "import_style_images")?.cleanupPaths).toEqual([path]);
+    await client.call("discard_uploads", { paths: [path] });
+    expect(messages.at(-1)).toMatchObject({ type: "upload", files: [], cleanupPaths: [] });
 
     failStyle = true;
     const [secondPath] = await client.call("choose_sources", { files: [domFile("风格二.png")] });
     await expect(client.call("import_style_images", { paths: [secondPath] })).rejects.toThrow("style import failed");
     expect(messages.filter(message => message.command === "import_style_images").at(-1)?.cleanupPaths).toEqual([secondPath]);
+    expect(messages.filter(message => message.type === "upload" && message.files?.length === 0).at(-1)?.cleanupPaths).toEqual([secondPath]);
 
+    await client.call("discard_uploads", { paths: [secondPath] });
+    expect(messages.at(-1)).toMatchObject({ type: "upload", files: [], cleanupPaths: [secondPath] });
     await client.call("discard_uploads", { paths: [secondPath] });
     expect(messages.at(-1)).toMatchObject({ type: "upload", files: [], cleanupPaths: [] });
   });

@@ -25,6 +25,18 @@ export function createBrowserClient(): WorkspaceClient {
     return new Promise<T>((resolve, reject) => { pending.set(id, { resolve: value => resolve(value as T), reject }); worker.postMessage({ ...message, id }); });
   }
   const invoke = <T,>(command: string, args?: unknown) => request<T>({ type: "call", command, args });
+  async function importStaged(command: "import_sources" | "import_style_images", args: { paths: string[] }, prepare?: () => Promise<void>): Promise<unknown> {
+    const cleanupPaths = args.paths.filter(path => selectedFiles.has(path));
+    try {
+      await prepare?.();
+      const result = await request({ type: "call", command, args, cleanupPaths });
+      cleanupPaths.forEach(path => selectedFiles.delete(path));
+      return result;
+    } catch (error) {
+      await request({ type: "upload", files: [], cleanupPaths }).catch(() => undefined);
+      throw error;
+    }
+  }
   async function call(command: keyof Commands, args: unknown): Promise<unknown> {
     switch (command) {
       case "open_automation_setup": window.open("http://127.0.0.1:48123/pair.html", "_blank", "noopener,noreferrer"); return null;
@@ -41,8 +53,10 @@ export function createBrowserClient(): WorkspaceClient {
       case "choose_directory": return `/projects/${crypto.randomUUID()}`;
       case "discard_uploads": {
         const { paths } = args as Commands["discard_uploads"][0];
-        const cleanupPaths = paths.filter(path => selectedFiles.delete(path));
-        return request({ type: "upload", files: [], cleanupPaths });
+        const cleanupPaths = paths.filter(path => selectedFiles.has(path));
+        const result = await request({ type: "upload", files: [], cleanupPaths });
+        cleanupPaths.forEach(path => selectedFiles.delete(path));
+        return result;
       }
       case "choose_sources": {
         const selected = (args as Commands["choose_sources"][0])?.files ?? await chooseFiles(sourceAccept, true);
@@ -65,27 +79,18 @@ export function createBrowserClient(): WorkspaceClient {
         return request({ type: "call", command: "import_sources", args: { taskId, paths: [path] }, files: [{ path, bytes }], cleanupPaths: [path] });
       }
       case "import_sources": {
-        const { paths, taskId } = args as Commands["import_sources"][0];
-        const cleanupPaths = paths.filter(path => selectedFiles.has(path));
-        try {
-          try {
-            const snapshot = await invoke<WorkspaceSnapshot>("workspace_snapshot", { taskId });
-            const { extractBinary } = await import("./browser-extraction");
-            for (const path of paths) {
-              const file = selectedFiles.get(path);
-              if (!file) continue;
-              const extraction = await extractBinary(file, snapshot.project.settings.ocr_languages);
-              if (extraction) await invoke("register_extraction", { path, extraction });
-            }
-          } catch (error) {
-            await request({ type: "upload", files: [], cleanupPaths }).catch(() => undefined);
-            throw error;
+        const importArgs = args as Commands["import_sources"][0];
+        const { paths, taskId } = importArgs;
+        return importStaged("import_sources", importArgs, async () => {
+          const snapshot = await invoke<WorkspaceSnapshot>("workspace_snapshot", { taskId });
+          const { extractBinary } = await import("./browser-extraction");
+          for (const path of paths) {
+            const file = selectedFiles.get(path);
+            if (!file) continue;
+            const extraction = await extractBinary(file, snapshot.project.settings.ocr_languages);
+            if (extraction) await invoke("register_extraction", { path, extraction });
           }
-          const result = await request({ type: "call", command, args, cleanupPaths });
-          return result;
-        } finally {
-          cleanupPaths.forEach(path => selectedFiles.delete(path));
-        }
+        });
       }
       case "reimport_source": {
         const { taskId, sourceId } = args as Commands["reimport_source"][0];
@@ -104,16 +109,8 @@ export function createBrowserClient(): WorkspaceClient {
         }
         return invoke(command, args);
       }
-      case "import_style_images": {
-        const { paths } = args as Commands["import_style_images"][0];
-        const cleanupPaths = paths.filter(path => selectedFiles.has(path));
-        try {
-          const result = await request({ type: "call", command, args, cleanupPaths });
-          return result;
-        } finally {
-          cleanupPaths.forEach(path => selectedFiles.delete(path));
-        }
-      }
+      case "import_style_images":
+        return importStaged("import_style_images", args as Commands["import_style_images"][0]);
       case "choose_ir_file": case "choose_result_file": return chooseJson();
       case "copy_prompt": {
         const snapshot = await invoke<WorkspaceSnapshot>("workspace_snapshot", args);
