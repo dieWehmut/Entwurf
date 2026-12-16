@@ -2,6 +2,7 @@ import { IMAGES_URL } from './images.mjs';
 
 const identity = ['run_id', 'task_id', 'base_version_id', 'prompt_sha256'];
 const terminal = new Set(['completed', 'cancelled', 'failed']);
+const generationPhases = new Set(['submitted', 'generating']);
 export const MAX_BYTES = 32 * 1024 * 1024;
 export const MAX_STYLE_REFERENCE_BYTES = 4 * 1024 * 1024;
 const GENERATION_WINDOW_MS = 10 * 60 * 1000;
@@ -56,6 +57,7 @@ export class RunExecutor {
     Object.assign(this, { store, transport, emit, artifactStore, now });
     this.queue = Promise.resolve();
     this.active = null;
+    this.polling = false;
     this.cancelled = new Set();
   }
   exclusive(action) {
@@ -64,6 +66,7 @@ export class RunExecutor {
     return next;
   }
   async report(record) {
+    if (record.run_id === this.active) this.polling = generationPhases.has(record.phase);
     await this.store.put(record);
     this.emitStatus(record);
     return record;
@@ -84,7 +87,12 @@ export class RunExecutor {
   tick(run_id) { return this.exclusive(async () => {
     const record = await this.store.get(run_id);
     if (!record) throw new Error('unknown_run');
-    if (!['submitted', 'generating'].includes(record.phase)) return this.report(record);
+    // Only a run still waiting for the browser needs periodic polling. Any other
+    // phase already reported its transition and waits for an explicit command.
+    if (!generationPhases.has(record.phase)) {
+      if (record.run_id === this.active) this.polling = false;
+      return record;
+    }
     await this.ensureGenerationDeadline(record);
     if (this.now() >= record.generation_deadline_at) {
       record.phase = 'paused'; record.detail = 'generation_timeout';
@@ -120,6 +128,42 @@ export class RunExecutor {
     }
     return record;
   }); }
+  async cleanupTerminal(record) {
+    // A terminal record is never replayed. Finish any tab or artifact cleanup
+    // left by a stopped worker, acknowledgement or failed removal.
+    if (record.target !== undefined && record.target !== null) {
+      try { await this.transport.release?.(record.target, record.run_id); } catch { /* The owned task tab may already be gone or unsafe to close. */ }
+    }
+    try { await this.artifactStore?.remove(record.run_id); } catch { /* Retried on the next restore or acknowledgement. */ }
+  }
+  restore() { return this.exclusive(() => this.restoreOnce()); }
+  async restoreOnce() {
+    for (const snapshot of await this.store.list()) {
+      // Re-read inside the exclusive interval: a tick or start that was running
+      // during reconnection has already completed and its state must win.
+      const record = await this.store.get(snapshot.run_id);
+      if (!record) continue;
+      if (terminal.has(record.phase)) {
+        await this.cleanupTerminal(record);
+        continue;
+      }
+      // These persisted in-flight phases can only be observed here when no
+      // browser operation is active in this worker, i.e. after a cold start.
+      if (record.phase === 'submit_intent') {
+        record.phase = 'submission_uncertain'; record.detail = 'executor_restarted'; await this.store.put(record);
+      } else if (record.phase === 'preparing') {
+        record.phase = 'failed'; record.detail = 'executor_restarted'; await this.store.put(record);
+        if (this.active === record.run_id) { this.active = null; this.polling = false; }
+        await this.cleanupTerminal(record);
+        continue;
+      } else if (record.phase === 'downloading') {
+        record.phase = await this.artifactStore?.get(record.run_id) ? 'awaiting_import' : 'paused';
+        record.detail = 'capture_interrupted'; await this.store.put(record);
+      }
+      this.active = record.run_id;
+      await this.statusOnce(record.run_id);
+    }
+  }
   cancel(run_id) {
     this.cancelled.add(run_id);
     return this.exclusive(async () => {
@@ -128,7 +172,7 @@ export class RunExecutor {
       if (record.phase === 'completed') return this.report(record);
       try { await this.transport.cancel(record.target, run_id); } catch { /* The tab may already be closed. */ }
       record.phase = 'cancelled'; delete record.detail;
-      if (this.active === run_id) this.active = null;
+      if (this.active === run_id) { this.active = null; this.polling = false; }
       await this.report(record);
       await this.artifactStore?.remove(run_id);
       this.emit({ type: 'status', run_id, phase: 'cancelled', external_generation_stopped: false });
@@ -138,19 +182,17 @@ export class RunExecutor {
   accept(run_id) { return this.exclusive(async () => {
     const record = await this.store.get(run_id);
     if (!record || !['awaiting_import', 'completed'].includes(record.phase)) throw new Error('invalid_acknowledgement');
-    const releaseTarget = record.phase === 'awaiting_import' ? record.target : null;
     record.phase = 'completed';
-    if (this.active === run_id) this.active = null;
+    if (this.active === run_id) { this.active = null; this.polling = false; }
     await this.report(record);
-    if (releaseTarget !== null) {
-      try { await this.transport.release?.(releaseTarget, run_id); } catch { /* The owned task tab may already be gone. */ }
-    }
-    await this.artifactStore?.remove(run_id);
+    await this.cleanupTerminal(record);
     return record;
   }); }
-  status(run_id) { return this.exclusive(async () => {
+  status(run_id) { return this.exclusive(() => this.statusOnce(run_id)); }
+  async statusOnce(run_id) {
     const record = await this.store.get(run_id);
     if (!record) throw new Error('unknown_run');
+    if (record.run_id === this.active) this.polling = generationPhases.has(record.phase);
     if (record.phase === 'awaiting_import') {
       const artifact = await this.artifactStore?.get(run_id);
       if (record.entry_url !== IMAGES_URL || !record.attribution || !artifact?.attribution ||
@@ -166,7 +208,7 @@ export class RunExecutor {
       this.emitStatus(record);
     }
     return record;
-  }); }
+  }
   start(run) { return this.exclusive(() => this.startOnce(run)); }
   async startOnce(run) {
     for (const key of identity.slice(0, 3)) {
@@ -198,6 +240,7 @@ export class RunExecutor {
     const persistedActive = (await this.store.list?.() ?? []).find(r => !terminal.has(r.phase));
     if (this.active || persistedActive) throw new Error('run_active');
     this.active = run.run_id;
+    this.polling = false;
     const record = Object.fromEntries(identity.map(key => [key, run[key]]));
     if (reference_sha256 !== undefined) record.reference_sha256 = reference_sha256;
     record.phase = 'preparing';
@@ -224,7 +267,7 @@ export class RunExecutor {
       record.detail = safeCode(error);
       record.phase = this.cancelled.has(run.run_id) ? 'cancelled' : record.phase === 'submit_intent' ? 'submission_uncertain' : 'failed';
     }
-    if (terminal.has(record.phase)) this.active = null;
+    if (terminal.has(record.phase)) { this.active = null; this.polling = false; }
     return this.report(record);
   }
 }

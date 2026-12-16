@@ -24,7 +24,8 @@ function harness(records = new Map(), failure = null, options = {}) {
     async release(target, run_id) { actions.push(['release', target, run_id]); }
   };
   const store = { async get(id) { return structuredClone(records.get(id)); },
-    async put(record) { records.set(record.run_id, structuredClone(record)); } };
+    async put(record) { records.set(record.run_id, structuredClone(record)); },
+    async list() { return [...records.values()].map(record => structuredClone(record)); } };
   return { executor: new RunExecutor({ store, transport, emit: e => events.push(e), ...options }), records, events, actions };
 }
 
@@ -471,4 +472,253 @@ test('normal runs persist no reference fields', async () => {
   const record = h.records.get('run-1');
   assert.equal('reference_sha256' in record, false);
   assert.equal('style_reference' in record, false);
+});
+
+const imageDigest = createHash('sha256').update('image').digest('hex');
+const capturedImage = { mime_type: 'image/png', width: 512, height: 768, bytes_base64: 'aW1hZ2U=', sha256: imageDigest };
+function readyImage(h) {
+  h.executor.transport.observe = async () => ({ phase: 'image_ready', conversation_url: 'https://chatgpt.com/c/private' });
+  h.executor.transport.capture = async () => ({ ...capturedImage });
+}
+function artifactStoreFixture(entries = []) {
+  const artifacts = new Map(entries.map(([id, item]) => [id, structuredClone(item)]));
+  return { artifacts, artifactStore: {
+    put: async item => artifacts.set(item.run_id, structuredClone(item)),
+    get: async id => structuredClone(artifacts.get(id)),
+    remove: async id => { artifacts.delete(id); }
+  } };
+}
+
+test('restore during an in-flight download waits for the tick and keeps attribution intact', async () => {
+  let putStarted, releasePut;
+  const started = new Promise(resolve => { putStarted = resolve; });
+  const hold = new Promise(resolve => { releasePut = resolve; });
+  const { artifacts, artifactStore } = artifactStoreFixture();
+  artifactStore.put = async item => { putStarted(); await hold; artifacts.set(item.run_id, structuredClone(item)); };
+  const h = harness(new Map(), null, { artifactStore, now: () => 2000 });
+  readyImage(h);
+  await h.executor.start(request);
+  const ticking = h.executor.tick(request.run_id);
+  await started;
+  assert.equal(h.records.get(request.run_id).phase, 'downloading');
+  const restoring = h.executor.restore();
+  releasePut();
+  await Promise.all([ticking, restoring]);
+  const record = h.records.get(request.run_id);
+  assert.equal(record.phase, 'awaiting_import');
+  assert.equal(record.attribution.image_sha256, imageDigest);
+  assert.equal(record.attribution.run_id, request.run_id);
+  assert.equal(artifacts.has(request.run_id), true);
+  assert.equal(h.executor.active, request.run_id);
+  assert.equal(h.executor.polling, false);
+  const delivered = h.events.filter(event => event.type === 'artifact');
+  assert.ok(delivered.length >= 1);
+  assert.ok(delivered.every(event => event.sha256 === imageDigest));
+  const accepted = await h.executor.accept(request.run_id);
+  assert.equal(accepted.phase, 'completed');
+  assert.equal(artifacts.size, 0);
+});
+
+test('restore during an in-flight submission does not downgrade the interrupted intent', async () => {
+  const h = harness(new Map(), null, { now: () => 1000 });
+  let submitStarted, releaseSubmit;
+  const started = new Promise(resolve => { submitStarted = resolve; });
+  const hold = new Promise(resolve => { releaseSubmit = resolve; });
+  h.executor.transport.submit = async (target, run) => {
+    assert.equal(h.records.get(run.run_id).phase, 'submit_intent');
+    h.actions.push(['submit', target]);
+    submitStarted();
+    await hold;
+  };
+  const starting = h.executor.start(request);
+  await started;
+  const restoring = h.executor.restore();
+  releaseSubmit();
+  await Promise.all([starting, restoring]);
+  const record = h.records.get(request.run_id);
+  assert.equal(record.phase, 'submitted');
+  assert.equal(record.detail, undefined);
+  assert.equal(h.executor.active, request.run_id);
+  assert.equal(h.executor.polling, true);
+  assert.equal(h.events.some(event => event.phase === 'paused'), false);
+  assert.deepEqual(h.actions, [['prepare', 'run-1'], ['submit', 7]]);
+  await h.executor.tick(request.run_id);
+  assert.equal(h.events.some(event => event.type === 'status' && event.phase === 'generating'), true);
+});
+
+test('cold-start restore recovers a persisted download and downgrades only orphaned startup phases', async () => {
+  const attribution = { provider: 'chatgpt-web-images', entry_url: 'https://chatgpt.com/images', run_id: 'run-1',
+    task_id: 'task-1', base_version_id: 'version-1', prompt_sha256: request.prompt_sha256,
+    image_sha256: imageDigest, mime_type: 'image/png', width: 512, height: 768,
+    captured_at: new Date(2000).toISOString() };
+  const artifact = { type: 'artifact', run_id: 'run-1', task_id: 'task-1', base_version_id: 'version-1',
+    ...capturedImage, attribution };
+  const downloading = { run_id: 'run-1', task_id: 'task-1', base_version_id: 'version-1',
+    prompt_sha256: request.prompt_sha256, phase: 'downloading', target: 7,
+    entry_url: 'https://chatgpt.com/images', attribution };
+  const { artifacts, artifactStore } = artifactStoreFixture([['run-1', artifact]]);
+  const h = harness(new Map([['run-1', downloading]]), null, { artifactStore });
+  await h.executor.restore();
+  assert.equal(h.records.get('run-1').phase, 'awaiting_import');
+  assert.deepEqual(h.records.get('run-1').attribution, attribution);
+  assert.deepEqual(h.events.filter(event => event.type === 'artifact'), [artifact]);
+  assert.equal(h.executor.active, 'run-1');
+  assert.equal(h.executor.polling, false);
+  assert.deepEqual(h.actions, []);
+  assert.equal(artifacts.size, 1);
+
+  const missing = harness(new Map([['run-1', downloading]]), null, { artifactStore: artifactStoreFixture().artifactStore });
+  await missing.executor.restore();
+  assert.equal(missing.records.get('run-1').phase, 'paused');
+  assert.equal(missing.records.get('run-1').detail, 'capture_interrupted');
+  assert.equal(missing.events.at(-1).phase, 'paused');
+  assert.deepEqual(missing.actions, []);
+
+  const intent = { run_id: 'run-1', task_id: 'task-1', base_version_id: 'version-1',
+    prompt_sha256: request.prompt_sha256, phase: 'submit_intent', target: 7 };
+  const interrupted = harness(new Map([['run-1', intent]]));
+  await interrupted.executor.restore();
+  assert.equal(interrupted.records.get('run-1').phase, 'submission_uncertain');
+  assert.equal(interrupted.records.get('run-1').detail, 'executor_restarted');
+  assert.equal(interrupted.events.at(-1).phase, 'paused');
+  assert.equal(interrupted.events.at(-1).detail, 'submission_uncertain');
+  assert.equal(interrupted.executor.active, 'run-1');
+  assert.deepEqual(interrupted.actions, []);
+
+  const preparing = harness(new Map([['run-1', { run_id: 'run-1', task_id: 'task-1', base_version_id: 'version-1',
+    prompt_sha256: request.prompt_sha256, phase: 'preparing' }]]));
+  await preparing.executor.restore();
+  assert.equal(preparing.records.get('run-1').phase, 'failed');
+  assert.equal(preparing.records.get('run-1').detail, 'executor_restarted');
+  assert.equal(preparing.executor.active, null);
+  assert.deepEqual(preparing.actions, []);
+});
+
+test('idle ticks stop writing and reporting after a run pauses', async () => {
+  let now = 1000;
+  const h = harness(new Map(), null, { now: () => now });
+  await h.executor.start(request);
+  now += 10 * 60 * 1000;
+  await h.executor.tick(request.run_id);
+  assert.equal(h.records.get(request.run_id).phase, 'paused');
+  assert.equal(h.records.get(request.run_id).detail, 'generation_timeout');
+  assert.equal(h.executor.polling, false);
+  let writes = 0, observations = 0;
+  const put = h.executor.store.put;
+  h.executor.store.put = async record => { writes++; await put(record); };
+  h.executor.transport.observe = async () => { observations++; return { phase: 'generating' }; };
+  const events = h.events.length;
+  for (let i = 0; i < 5; i++) await h.executor.tick(request.run_id);
+  assert.equal(writes, 0);
+  assert.equal(observations, 0);
+  assert.equal(h.events.length, events);
+  // Explicit status still reports the current paused state once.
+  await h.executor.status(request.run_id);
+  assert.equal(writes, 0);
+  assert.equal(h.events.length, events + 1);
+  assert.equal(h.events.at(-1).phase, 'paused');
+});
+
+test('idle ticks stay silent after submission_uncertain', async () => {
+  const h = harness(new Map(), 'connection_lost');
+  await h.executor.start(request);
+  assert.equal(h.records.get(request.run_id).phase, 'submission_uncertain');
+  assert.equal(h.executor.active, request.run_id);
+  assert.equal(h.executor.polling, false);
+  let writes = 0;
+  const put = h.executor.store.put;
+  h.executor.store.put = async record => { writes++; await put(record); };
+  const events = h.events.length;
+  for (let i = 0; i < 5; i++) await h.executor.tick(request.run_id);
+  assert.equal(writes, 0);
+  assert.equal(h.events.length, events);
+});
+
+test('awaiting_import stays idle but replays its verified artifact on status and reconnect', async () => {
+  const { artifacts, artifactStore } = artifactStoreFixture();
+  const h = harness(new Map(), null, { artifactStore, now: () => 2000 });
+  readyImage(h);
+  await h.executor.start(request);
+  await h.executor.tick(request.run_id);
+  assert.equal(h.records.get(request.run_id).phase, 'awaiting_import');
+  assert.equal(h.executor.polling, false);
+  assert.equal(h.events.filter(event => event.type === 'artifact').length, 1);
+  let writes = 0;
+  const put = h.executor.store.put;
+  h.executor.store.put = async record => { writes++; await put(record); };
+  const events = h.events.length;
+  for (let i = 0; i < 5; i++) await h.executor.tick(request.run_id);
+  assert.equal(writes, 0);
+  assert.equal(h.events.length, events);
+  await h.executor.status(request.run_id);
+  assert.equal(writes, 0);
+  assert.equal(h.events.filter(event => event.type === 'artifact').length, 2);
+  assert.equal(artifacts.size, 1);
+  const reopened = harness(h.records, null, { artifactStore });
+  await reopened.executor.restore();
+  assert.equal(reopened.records.get(request.run_id).phase, 'awaiting_import');
+  assert.equal(reopened.executor.active, request.run_id);
+  assert.equal(reopened.executor.polling, false);
+  assert.equal(reopened.events.filter(event => event.type === 'artifact').length, 1);
+  assert.deepEqual(reopened.events.find(event => event.type === 'artifact').attribution,
+    h.events.find(event => event.type === 'artifact').attribution);
+  await reopened.executor.accept(request.run_id);
+  assert.equal(reopened.records.get(request.run_id).phase, 'completed');
+  assert.equal(artifacts.size, 0);
+});
+
+test('restore idempotently finishes terminal cleanup without resubmitting or uploading', async () => {
+  const { artifacts, artifactStore } = artifactStoreFixture([
+    ['run-1', { run_id: 'run-1', bytes_base64: 'aW1hZ2U=' }],
+    ['run-2', { run_id: 'run-2', bytes_base64: 'aW1hZ2U=' }]
+  ]);
+  const records = new Map([
+    ['run-1', { run_id: 'run-1', task_id: 'task-1', base_version_id: 'version-1',
+      prompt_sha256: request.prompt_sha256, phase: 'completed', target: 7, entry_url: 'https://chatgpt.com/images' }],
+    ['run-2', { run_id: 'run-2', task_id: 'task-1', base_version_id: 'version-1',
+      prompt_sha256: request.prompt_sha256, phase: 'cancelled', target: 8 }]
+  ]);
+  const h = harness(records, null, { artifactStore });
+  await h.executor.restore();
+  assert.equal(artifacts.size, 0);
+  assert.equal(records.get('run-1').phase, 'completed');
+  assert.equal(records.get('run-2').phase, 'cancelled');
+  assert.deepEqual(h.actions, [['release', 7, 'run-1'], ['release', 8, 'run-2']]);
+  assert.equal(h.events.length, 0);
+  // Repeating restore after the old tabs vanished is harmless and never replays browser work.
+  h.executor.transport.release = async (target, run_id) => {
+    h.actions.push(['release_failed', target, run_id]);
+    throw new Error('unknown_run');
+  };
+  await h.executor.restore();
+  assert.equal(artifacts.size, 0);
+  assert.equal(h.events.length, 0);
+  assert.equal(h.actions.filter(action =>
+    ['prepare', 'submit', 'observe', 'capture', 'cancel'].includes(action[0])).length, 0);
+});
+
+test('restore retries a terminal acknowledgement whose artifact removal failed', async () => {
+  let failRemove = true;
+  const { artifacts, artifactStore } = artifactStoreFixture();
+  artifactStore.remove = async id => {
+    if (failRemove) { failRemove = false; throw new Error('artifact_storage_failed'); }
+    artifacts.delete(id);
+  };
+  const h = harness(new Map(), null, { artifactStore, now: () => 2000 });
+  readyImage(h);
+  await h.executor.start(request);
+  await h.executor.tick(request.run_id);
+  assert.equal(h.records.get(request.run_id).phase, 'awaiting_import');
+  assert.equal(artifacts.size, 1);
+  const accepted = await h.executor.accept(request.run_id);
+  assert.equal(accepted.phase, 'completed');
+  assert.equal(h.records.get(request.run_id).phase, 'completed');
+  assert.equal(artifacts.size, 1);
+  const reopened = harness(h.records, null, { artifactStore });
+  await reopened.executor.restore();
+  assert.equal(artifacts.size, 0);
+  assert.equal(reopened.records.get(request.run_id).phase, 'completed');
+  assert.equal(reopened.events.length, 0);
+  assert.equal(reopened.actions.filter(action =>
+    ['prepare', 'submit', 'observe', 'capture', 'cancel'].includes(action[0])).length, 0);
 });
