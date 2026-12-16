@@ -5,27 +5,68 @@ import { chooseFiles, chooseJson, download, sourceAccept } from "./web-files";
 // restored from it; the server session identity must belong to this document.
 const documentClientId = crypto.randomUUID();
 const selectionKey = "entwurf.http-selection.v1";
+function clearHttpSelection() {
+  try { sessionStorage.removeItem(selectionKey); } catch { /* Storage may be unavailable. */ }
+}
 export function httpClientId(): string { return documentClientId; }
 export async function restoreHttpSelection(client: WorkspaceClient): Promise<void> {
   let selection: { root?: string; taskId?: string } | null;
   try { selection = JSON.parse(sessionStorage.getItem(selectionKey) ?? "null"); }
-  catch { sessionStorage.removeItem(selectionKey); return; }
+  catch { clearHttpSelection(); return; }
   if (typeof selection?.root !== "string") return;
-  await client.call("load_existing_project", { root: selection.root });
-  if (typeof selection.taskId === "string") await client.call("workspace_snapshot", { taskId: selection.taskId });
+  try { await client.call("load_existing_project", { root: selection.root }); }
+  catch { clearHttpSelection(); return; }
+  if (typeof selection.taskId === "string") {
+    try { await client.call("workspace_snapshot", { taskId: selection.taskId }); }
+    catch { clearHttpSelection(); }
+  }
 }
 export function createHttpClient(initial: Capabilities & { session_token: string }, clientId = httpClientId()): WorkspaceClient {
-  const headers = { "X-Entwurf-Session": initial.session_token, "X-Entwurf-Client": clientId };
+  let sessionToken = initial.session_token;
+  let refreshInFlight: Promise<string | null> | null = null;
+  const sessionHeaders = () => ({ "X-Entwurf-Session": sessionToken, "X-Entwurf-Client": clientId });
+  const updateSessionToken = (body: unknown): string | null => {
+    const token = body && typeof body === "object" ? (body as { session_token?: unknown }).session_token : null;
+    if (typeof token !== "string" || !token) return null;
+    sessionToken = token;
+    return token;
+  };
+  function refreshSession(): Promise<string | null> {
+    if (!refreshInFlight) {
+      refreshInFlight = (async () => {
+        try {
+          const response = await fetch("/api/bootstrap", { headers: sessionHeaders(), credentials: "same-origin" });
+          if (!response.ok) return null;
+          return updateSessionToken(await response.json().catch(() => null));
+        } catch { return null; }
+      })().finally(() => { refreshInFlight = null; });
+    }
+    return refreshInFlight;
+  }
+  const send = (path: string, init: RequestInit = {}) => fetch(path, { ...init, headers: { ...sessionHeaders(), ...init.headers }, credentials: "same-origin" });
+  async function fetchWithAuth(path: string, init: RequestInit = {}): Promise<Response> {
+    const response = await send(path, init);
+    if (response.status !== 401 || path === "/api/bootstrap") return response;
+    const token = await refreshSession();
+    return token ? send(path, init) : response;
+  }
   async function request(path: string, init: RequestInit = {}): Promise<unknown> {
-    const response = await fetch(path, { ...init, headers: { ...headers, ...init.headers }, credentials: "same-origin" });
+    const response = await fetchWithAuth(path, init);
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      throw new Error(body?.error ?? `本地服务返回 ${response.status}`);
+    }
     const body = await response.json();
-    if (!response.ok) throw new Error(body.error ?? `本地服务返回 ${response.status}`);
+    if (path === "/api/bootstrap") updateSessionToken(body);
     return body;
   }
   const command = async (name: string, args?: unknown) => {
     const result = await request("/api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: name, args: args ?? {} }) });
     const snapshot = result as WorkspaceSnapshot | null;
-    if (snapshot?.project && typeof snapshot.root === "string") sessionStorage.setItem(selectionKey, JSON.stringify({ root: snapshot.root, taskId: snapshot.selected_task_id ?? undefined }));
+    if (snapshot?.project && typeof snapshot.root === "string") {
+      try { sessionStorage.setItem(selectionKey, JSON.stringify({ root: snapshot.root, taskId: snapshot.selected_task_id ?? undefined })); }
+      catch { /* Selection persistence is best-effort. */ }
+    }
     return result;
   };
   async function call(name: keyof Commands, args: unknown): Promise<unknown> {
@@ -69,7 +110,10 @@ export function createHttpClient(initial: Capabilities & { session_token: string
           if (paths.length !== 1 || !paths[0]) throw new Error("暂存笔记失败。");
           return await command("import_sources", { taskId, paths });
         } finally {
-          if (paths.length) await command("discard_uploads", { paths });
+          if (paths.length) {
+            try { await command("discard_uploads", { paths }); }
+            catch { /* Cleanup must not replace the import outcome. */ }
+          }
         }
       }
       case "copy_prompt": {
@@ -84,7 +128,7 @@ export function createHttpClient(initial: Capabilities & { session_token: string
         const snapshot = await command("workspace_snapshot", { taskId }) as WorkspaceSnapshot;
         if (!snapshot.current_version) throw new Error("当前任务没有可导出的版本。");
         const query = new URLSearchParams({ task_id: taskId, version_id: snapshot.current_version.id, kind, index: String(index) });
-        const response = await fetch(`/api/artifacts?${query}`, { headers, credentials: "same-origin" });
+        const response = await fetchWithAuth(`/api/artifacts?${query}`);
         if (!response.ok) throw new Error((await response.json()).error ?? "下载导出文件失败。");
         const filename = kind === "ir" ? "knowledge.ir.json" : kind === "manifest" ? "manifest.json" : `page-${index + 1}.${kind}`;
         download(new Uint8Array(await response.arrayBuffer()), filename, response.headers.get("Content-Type") ?? undefined); return null;
