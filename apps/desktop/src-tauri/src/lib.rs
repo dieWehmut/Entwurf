@@ -17,17 +17,21 @@ use tauri_plugin_opener::OpenerExt;
 
 type AppState = Mutex<Option<Workspace>>;
 type CapabilityState = Mutex<entwurf_core::diagnostics::DiagnosticCapabilities>;
+fn state_call_sync(
+    app: &tauri::AppHandle,
+    action: impl FnOnce(&mut Option<Workspace>) -> Result<WorkspaceSnapshot, String>,
+) -> Result<WorkspaceSnapshot, String> {
+    let state = app.state::<AppState>();
+    let mut state = state.lock().map_err(|e| e.to_string())?;
+    action(&mut state)
+}
 async fn state_call(
     app: tauri::AppHandle,
     action: impl FnOnce(&mut Option<Workspace>) -> Result<WorkspaceSnapshot, String> + Send + 'static,
 ) -> Result<WorkspaceSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let mut state = state.lock().map_err(|e| e.to_string())?;
-        action(&mut state)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || state_call_sync(&app, action))
+        .await
+        .map_err(|e| e.to_string())?
 }
 async fn workspace_call(
     app: tauri::AppHandle,
@@ -486,8 +490,7 @@ async fn save_study_pdf(
             .get("x-entwurf-name")
             .and_then(|h| h.to_str().ok()),
     );
-    let bytes = bytes.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let path = tauri::async_runtime::spawn_blocking(move || {
         let Some(file) = app
             .dialog()
             .file()
@@ -497,18 +500,22 @@ async fn save_study_pdf(
         else {
             return Ok(None);
         };
-        let path = file.into_path().map_err(|e| e.to_string())?;
-        if !path
-            .extension()
-            .is_some_and(|v| v.eq_ignore_ascii_case("pdf"))
-        {
-            return Err("请使用 .pdf 文件名保存。".into());
-        }
-        entwurf_core::storage::write_atomic(&path, &bytes).map_err(|e| e.to_string())?;
-        Ok(Some(path.display().to_string()))
+        file.into_path().map(Some).map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    if !path
+        .extension()
+        .is_some_and(|v| v.eq_ignore_ascii_case("pdf"))
+    {
+        return Err("请使用 .pdf 文件名保存。".into());
+    }
+    tokio::task::block_in_place(|| entwurf_core::storage::write_atomic(&path, bytes))
+        .map_err(|e| e.to_string())?;
+    Ok(Some(path.display().to_string()))
 }
 
 #[cfg(test)]
@@ -787,19 +794,23 @@ async fn import_generated_image(
         return Err("未收到唯一的图片信息。".into());
     };
     let data = image_metadata(header)?;
-    let bytes = bytes.clone();
-    workspace_call(app, move |ws| {
-        ws.import_generated_image(
-            &data.task_id,
-            &data.base_version_id,
-            &data.run_id,
-            &data.prompt_sha256,
-            &bytes,
-            &data.expected_sha256,
-            &data.mime_type,
-        )
+    tokio::task::block_in_place(|| {
+        state_call_sync(&app, |state| {
+            state
+                .as_mut()
+                .ok_or("no project is open")?
+                .import_generated_image(
+                    &data.task_id,
+                    &data.base_version_id,
+                    &data.run_id,
+                    &data.prompt_sha256,
+                    bytes,
+                    &data.expected_sha256,
+                    &data.mime_type,
+                )
+                .map_err(|e| e.to_string())
+        })
     })
-    .await
 }
 
 #[derive(serde::Deserialize)]
