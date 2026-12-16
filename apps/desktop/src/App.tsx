@@ -13,8 +13,14 @@ import type { PageId, Theme } from "./lib/types";
 import { errorMessage, nativeClient, nodeChanges, type Capabilities, type WorkspaceClient, type WorkspaceSnapshot } from "./lib/workspace";
 
 export type Run = (label: string, action: () => Promise<WorkspaceSnapshot | null | void>, success?: () => void, checkOutcome?: (snapshot: WorkspaceSnapshot | null) => string | null) => Promise<boolean>;
+function readStorage(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function writeStorage(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* Storage may be unavailable. */ }
+}
 function readTheme(): Theme {
-  const stored = localStorage.getItem("entwurf.theme");
+  const stored = readStorage("entwurf.theme");
   return stored === "light" || stored === "dark" ? stored : "dark";
 }
 export default function App({ client = nativeClient }: { client?: WorkspaceClient }) {
@@ -22,7 +28,7 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
   const [history, setHistory] = useState<{ pages: PageId[]; index: number }>({ pages: ["project"], index: 0 });
   const page = history.pages[history.index];
   const [sidebarOpen, setSidebarOpen] = useState(() =>
-    window.innerWidth > 760 && localStorage.getItem("entwurf.task-sidebar.v1") !== "closed");
+    window.innerWidth > 760 && readStorage("entwurf.task-sidebar.v1") !== "closed");
   const [snapshot, setSnapshotState] = useState<WorkspaceSnapshot | null>(null);
   const snapshotRef = useRef<WorkspaceSnapshot | null>(null);
   const updateSnapshot = (value: WorkspaceSnapshot | null) => {
@@ -55,22 +61,22 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
       if (caps.status === "fulfilled") setCapabilities(caps.value);
       else setError(errorMessage(caps.reason));
       if (workspace.status === "fulfilled") { updateSnapshot(workspace.value); if (workspace.value) setProjectFormOpen(false); }
-      else if (!/no.*workspace|no saved project|no project is open|workspace.*not.*open|尚未|未打开/i.test(errorMessage(workspace.reason))) setError(errorMessage(workspace.reason));
+      else if (!/\bno\b.*workspace|no saved project|no project is open|workspace.*not.*open|尚未|未打开/i.test(errorMessage(workspace.reason))) setError(errorMessage(workspace.reason));
       setBusy(null);
     });
     return () => { alive = false; };
   }, [client]);
-  useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem("entwurf.theme", theme); }, [theme]);
+  useEffect(() => { document.documentElement.dataset.theme = theme; writeStorage("entwurf.theme", theme); }, [theme]);
   useEffect(() => {
     // On a narrow screen this panel overlays the composer. Keep the desktop
     // preference separate and let mobile users open the panel when needed.
     const media = window.matchMedia("(max-width: 760px)");
-    const resize = () => setSidebarOpen(!media.matches && localStorage.getItem("entwurf.task-sidebar.v1") !== "closed");
+    const resize = () => setSidebarOpen(!media.matches && readStorage("entwurf.task-sidebar.v1") !== "closed");
     media.addEventListener("change", resize);
     return () => media.removeEventListener("change", resize);
   }, []);
   useEffect(() => {
-    if (window.innerWidth > 760) localStorage.setItem("entwurf.task-sidebar.v1", sidebarOpen ? "open" : "closed");
+    if (window.innerWidth > 760) writeStorage("entwurf.task-sidebar.v1", sidebarOpen ? "open" : "closed");
   }, [sidebarOpen]);
   useEffect(() => { document.scrollingElement?.scrollTo({ top: 0, left: 0 }); }, [page]);
   useEffect(() => {
