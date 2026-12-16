@@ -48,6 +48,7 @@
   border-radius: 16px;
   padding: 12px;
 }
+.web-step-preview > div { min-width: 0; }
 .web-step-preview img {
   grid-row: 1 / span 2; height: 132px; width: 100%;
   border-radius: 8px; background: var(--surface-solid); object-fit: contain;

@@ -53,6 +53,6 @@
   color: var(--text);
 }
 .note-library .note-library-group-toggle:focus-visible {
-  outline: 2px solid var(--border-strong);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
