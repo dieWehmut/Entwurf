@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Run } from "../App";
 import type { GeneratedImage } from "../lib/types";
 import { errorMessage, type WorkspaceClient, type WorkspaceSnapshot } from "../lib/workspace";
-import { AutomationHttpError, createAutomationService, getAutomationAccess, importAutomationImage, reviewAutomationImage, pairAutomation, type AutomationRun, type AutomationService } from "../lib/automation";
+import { AutomationHttpError, automationReason, createAutomationService, getAutomationAccess, importAutomationImage, reviewAutomationImage, pairAutomation, type AutomationRun, type AutomationService } from "../lib/automation";
 import { checkWebImages, webImagesRequired, webImageReason } from "../lib/note-generation";
 import { download } from "../lib/web-files";
 import { manualImagePrefix } from "../lib/web-original";
@@ -23,6 +23,7 @@ export function AutomationPanel({ snapshot, client, run, locked }: Props) {
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const provisional = useRef<AutomationRun | null>(null);
+  const pollError = useRef<string | null>(null);
   const automaticAttempts = useRef(new Set<string>());
   useEffect(() => {
     let alive = true;
@@ -42,13 +43,31 @@ export function AutomationPanel({ snapshot, client, run, locked }: Props) {
         if (provisional.current && !ownRuns.some(item => item.run_id === provisional.current!.run_id)) {
           // A transport failure may have happened after acceptance. Query the
           // original ID and never create a replacement submission automatically.
-          try { provisional.current = await service.get(provisional.current.run_id); } catch { /* Preserve the unresolved original ID. */ }
+          try { provisional.current = await service.get(provisional.current.run_id); }
+          catch (cause) {
+            if (cause instanceof AutomationHttpError && cause.status === 404) {
+              provisional.current = null;
+              setError("这次提交未被服务受理，请重新启动生成。");
+            }
+          }
           if (!alive) return;
-          ownRuns.push(provisional.current);
+          if (provisional.current) ownRuns.push(provisional.current);
         }
         else provisional.current = null;
         setRuns(ownRuns);
-      } catch (cause) { if (alive) { setStatus(null); setError(errorMessage(cause)); } }
+        if (pollError.current) {
+          const previous = pollError.current;
+          pollError.current = null;
+          setError(current => current === previous ? null : current);
+        }
+      } catch (cause) {
+        if (alive) {
+          const message = automationReason(errorMessage(cause));
+          pollError.current = message;
+          setStatus(null);
+          setError(message);
+        }
+      }
       finally { if (alive) timer = setTimeout(() => { void refresh(); }, 2000); }
     };
     void refresh();
@@ -85,10 +104,10 @@ export function AutomationPanel({ snapshot, client, run, locked }: Props) {
     provisional.current = pending; setRuns(items => [...items, pending]);
     try { const started = await service.start({ run_id: pending.run_id, task_id: taskId, base_version_id: version.id, prompt }); provisional.current = started; setRuns(items => items.map(item => item.run_id === started.run_id ? started : item)); }
     catch (cause) {
-      if (cause instanceof AutomationHttpError && cause.status >= 400 && cause.status < 500) {
+      if (cause instanceof AutomationHttpError && cause.status >= 400 && cause.status < 500 && cause.status !== 408 && cause.status !== 429) {
         provisional.current = null; setRuns(items => items.filter(item => item.run_id !== pending.run_id));
-        setError(`${errorMessage(cause)} 本次提交已被拒绝。`);
-      } else setError(`${errorMessage(cause)} 将继续查询这次提交，不会自动重发。`);
+        setError(`${automationReason(errorMessage(cause))} 本次提交已被拒绝。`);
+      } else setError(`${automationReason(errorMessage(cause))} 将继续查询这次提交，不会自动重发。`);
     }
     finally { submitting.current = false; setBusy(false); }
   }
@@ -96,7 +115,7 @@ export function AutomationPanel({ snapshot, client, run, locked }: Props) {
     if (!service) return;
     setBusy(true); setError(null);
     try { const updated = await service.cancel(item.run_id); setRuns(items => items.map(run => run.run_id === updated.run_id ? updated : run)); if (provisional.current?.run_id === updated.run_id) provisional.current = updated; }
-    catch (cause) { setError(errorMessage(cause)); }
+    catch (cause) { setError(automationReason(errorMessage(cause))); }
     finally { setBusy(false); }
   }
   const running = status?.busy === true || runs.some(item => activePhases.has(item.phase));

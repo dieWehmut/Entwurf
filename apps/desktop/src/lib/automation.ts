@@ -49,6 +49,15 @@ const reasonLabels: Record<string, string> = {
   resume_not_allowed: "尚未确认这次运行从未发送，请继续查询原运行。",
   resume_limit_reached: "这次运行已达到恢复次数上限。",
   run_identity_conflict: "恢复请求与原任务或提示不一致，已停止。",
+  run_active: "另有运行正在进行，请等待或停止后再试。",
+  run_completed: "这次运行已完成，无需再次停止。",
+  run_not_found: "没有找到这次运行，可能未被受理。",
+  server_restarted: "本机自动化服务已重启，请重新检查连接状态。",
+  probing: "正在检查浏览器扩展与 ChatGPT 连接。",
+  provider_changed: "网页图像连接方式已变化，请重新连接。",
+  adapter_unavailable: "浏览器扩展或适配器尚不可用，请检查扩展连接。",
+  executor_restarted: "浏览器扩展执行器已重启，请先查看这次运行的状态。",
+  capture_interrupted: "取回原图时中断，请查看这次运行并重新取回。",
 };
 export function automationReason(reason?: string): string {
   if (!reason) return "等待连接状态。";
