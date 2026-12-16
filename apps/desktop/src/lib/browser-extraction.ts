@@ -61,12 +61,19 @@ export async function extractBinary(file: File, languages = "chi_sim+eng"): Prom
     // the retained encoded source. EXIF rotations can swap displayed axes.
     const sourceSize = encodedJpegSize(bytes) ?? { width: canvas.width, height: canvas.height };
     extraction.pages.push({ page: null, text, engine: "tesseract.js", is_ocr: true, region: { left: 0, top: 0, ...sourceSize, unit: "pixels" } });
-    if (!text.trim()) extraction.diagnostics.push({ level: "warning", code: "empty_image", message: "图像未识别出文字，请核对原件。" });
+    if (!text.trim()) extraction.diagnostics.push({ level: "info", code: "empty_image", message: "图像未识别出文字，请核对原件。" });
     return extraction;
   }
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = asset("pdfjs/pdf.worker.min.mjs");
-  const pdf = await pdfjs.getDocument({ data: bytes, cMapUrl: asset("pdfjs/cmaps/"), cMapPacked: true, standardFontDataUrl: asset("pdfjs/standard_fonts/"), wasmUrl: asset("pdfjs/wasm/") }).promise;
+  let pdf;
+  try {
+    pdf = await pdfjs.getDocument({ data: bytes, cMapUrl: asset("pdfjs/cmaps/"), cMapPacked: true, standardFontDataUrl: asset("pdfjs/standard_fonts/"), wasmUrl: asset("pdfjs/wasm/") }).promise;
+  } catch (error) {
+    extraction.page_count = 0;
+    extraction.diagnostics.push({ level: "error", code: "pdf_open_failed", message: `无法打开 PDF：${String(error)}` });
+    return extraction;
+  }
   extraction.page_count = pdf.numPages;
   try {
     // Keep the engine's initial reported range stable throughout extraction.
@@ -87,7 +94,7 @@ export async function extractBinary(file: File, languages = "chi_sim+eng"): Prom
           text = await recognize(canvas, languages); isOcr = true;
         }
         extraction.pages.push({ page: number, text, engine: isOcr ? "tesseract.js" : "pdfjs", is_ocr: isOcr, region });
-        if (!text.trim()) extraction.diagnostics.push({ level: "warning", code: "empty_page", message: `第 ${number} 页未提取到文字，需要人工核对。` });
+        if (!text.trim()) extraction.diagnostics.push({ level: "info", code: "empty_page", message: `第 ${number} 页未提取到文字，需要人工核对。` });
       } catch (error) {
         extraction.pages.push({ page: number, text: "", engine: "pdfjs", is_ocr: false, region });
         extraction.diagnostics.push({ level: "error", code: "page_extraction_failed", message: `第 ${number} 页解析失败：${String(error)}` });
