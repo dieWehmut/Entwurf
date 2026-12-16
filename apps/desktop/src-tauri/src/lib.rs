@@ -298,6 +298,12 @@ fn ingestion_options(app: &tauri::AppHandle) -> Result<IngestOptions, String> {
     })
 }
 #[tauri::command]
+async fn discard_uploads(paths: Vec<String>) -> Result<(), String> {
+    // Native choosers hand out real filesystem paths; nothing is staged to discard.
+    drop(paths);
+    Ok(())
+}
+#[tauri::command]
 async fn import_sources(
     app: tauri::AppHandle,
     task_id: String,
@@ -986,6 +992,7 @@ pub fn run() {
             load_existing_project,
             workspace_snapshot,
             create_task,
+            discard_uploads,
             import_sources,
             reimport_source,
             update_nodes,
