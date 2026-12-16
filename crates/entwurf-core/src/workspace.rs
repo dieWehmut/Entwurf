@@ -464,9 +464,15 @@ impl Workspace {
         if paths.is_empty() {
             return Err(invalid("select at least one reference image"));
         }
+        if paths.len() > crate::ingest::MAX_SOURCE_FILES {
+            return Err(invalid(format!(
+                "at most {} reference images can be imported at once",
+                crate::ingest::MAX_SOURCE_FILES
+            )));
+        }
         let mut style = self.project.style.clone();
         for path in paths {
-            let bytes = fs::read(path).map_err(|e| EntwurfError::read(path, e))?;
+            let bytes = crate::ingest::read_source_limited(path)?;
             let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
                 .with_guessed_format()
                 .map_err(|e| invalid(e.to_string()))?;

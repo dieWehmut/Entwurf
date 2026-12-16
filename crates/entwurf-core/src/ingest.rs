@@ -230,6 +230,38 @@ pub fn ingest_source(
         diagnostics,
     })
 }
+pub(crate) const MAX_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_SOURCE_FILES: usize = 64;
+
+/// Enforce the source limits shared with the local HTTP upload path.
+/// Native metadata is checked before reading the file into memory.
+pub(crate) fn read_source_limited(path: &Path) -> Result<Vec<u8>> {
+    #[cfg(not(feature = "browser"))]
+    {
+        let metadata = fs::metadata(path).map_err(|e| EntwurfError::read(path, e))?;
+        if !metadata.is_file() {
+            return Err(EntwurfError::InvalidInput(format!(
+                "source is not a regular file: {}",
+                path.display()
+            )));
+        }
+        if metadata.len() == 0 || metadata.len() > MAX_SOURCE_BYTES {
+            return Err(EntwurfError::InvalidInput(format!(
+                "source must be between 1 byte and 32 MiB: {}",
+                path.display()
+            )));
+        }
+    }
+    let bytes = fs::read(path).map_err(|e| EntwurfError::read(path, e))?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_SOURCE_BYTES {
+        return Err(EntwurfError::InvalidInput(format!(
+            "source must be between 1 byte and 32 MiB: {}",
+            path.display()
+        )));
+    }
+    Ok(bytes)
+}
+
 pub fn ingest_paths(paths: &[PathBuf], options: &IngestOptions) -> Result<IngestReport> {
     import_paths(None, paths, options)
 }
@@ -249,8 +281,13 @@ fn import_paths(
 ) -> Result<IngestReport> {
     let mut report = IngestReport::default();
     let mut hashes = BTreeSet::new();
+    if paths.len() > MAX_SOURCE_FILES {
+        return Err(EntwurfError::InvalidInput(format!(
+            "at most {MAX_SOURCE_FILES} source files can be imported at once"
+        )));
+    }
     for path in paths {
-        let bytes = fs::read(path).map_err(|e| EntwurfError::read(path, e))?;
+        let bytes = read_source_limited(path)?;
         let mut source = source_for(path, &bytes)?;
         if !hashes.insert(source.content_hash.clone()) {
             report.push_diagnostic(

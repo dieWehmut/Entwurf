@@ -172,6 +172,49 @@ fn hardlinked_original_cannot_supply_evidence() {
 }
 
 #[test]
+fn project_sources_enforce_the_upload_size_count_and_nonempty_limits() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = ProjectPaths::new(temp.path().join("项目"));
+    let options = IngestOptions::standard();
+
+    let empty = temp.path().join("empty.md");
+    fs::write(&empty, []).unwrap();
+    let error = ingest_project_paths(&paths, &[empty], &options)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("1 byte and 32 MiB"), "{error}");
+
+    let oversized = temp.path().join("oversized.md");
+    fs::write(&oversized, vec![b'a'; 32 * 1024 * 1024 + 1]).unwrap();
+    let error = ingest_project_paths(&paths, &[oversized], &options)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("1 byte and 32 MiB"), "{error}");
+
+    let many: Vec<_> = (0..65)
+        .map(|index| {
+            let file = temp.path().join(format!("{index}.md"));
+            fs::write(&file, format!("Page {index}")).unwrap();
+            file
+        })
+        .collect();
+    let error = ingest_project_paths(&paths, &many, &options)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("at most 64"), "{error}");
+
+    let (dir, root, _task) = project_with(|hash| format!("sources/{hash}"));
+    let mut ws = Workspace::open(&root).unwrap();
+    let style = dir.path().join("oversized.png");
+    fs::write(&style, vec![0u8; 32 * 1024 * 1024 + 1]).unwrap();
+    let error = ws
+        .import_style_images(&[style])
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("1 byte and 32 MiB"), "{error}");
+}
+
+#[test]
 fn standalone_selected_files_are_bound_once_and_serialized_relative_paths_are_not_followed() {
     let relative = PathBuf::from("../../fixtures/public/probability-chapter.md");
     let mut ir = ingest_paths(std::slice::from_ref(&relative), &IngestOptions::standard())
