@@ -14,6 +14,7 @@ use std::{
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 pub const MAX_ARTIFACT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_PROMPT_BYTES: usize = 200_000;
 const MAX_STYLE_REFERENCE_BYTES: usize = 4 * 1024 * 1024;
 const DATABASE_SCHEMA_VERSION: u32 = 2;
 type Result<T> = std::result::Result<T, AutomationError>;
@@ -520,7 +521,7 @@ impl AutomationState {
             .iter()
             .any(|v| !valid_id(v))
             || request.prompt.trim().is_empty()
-            || request.prompt.len() > 256 * 1024
+            || request.prompt.len() > MAX_PROMPT_BYTES
         {
             return Err(AutomationError("invalid_run"));
         }
@@ -635,7 +636,7 @@ impl AutomationState {
             .ok()
             .is_none_or(|id| id.to_string() != request.request_id)
             || request.prompt.trim().is_empty()
-            || request.prompt.len() > 200_000
+            || request.prompt.len() > MAX_PROMPT_BYTES
             || request.prompt.contains('\0')
         {
             return Err(AutomationError("invalid_run"));
