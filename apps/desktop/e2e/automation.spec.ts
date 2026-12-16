@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,230 @@ function fixturePage(png: Buffer, index: number) {
   chunk.writeUInt32BE(crc32(data), 4 + data.length);
   return Buffer.concat([png.subarray(0, -12), chunk, png.subarray(-12)]);
 }
+
+const automationOrigin = "http://127.0.0.1:48123";
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "Authorization,Content-Type",
+  "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+  "Access-Control-Expose-Headers": "X-Entwurf-Sha256",
+};
+const sha256 = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
+
+interface StudySubmission {
+  run_id: string; task_id: string; base_version_id: string; prompt: string; expected_provider?: string;
+  style_reference?: { sha256: string; mime_type: string; base64: string };
+}
+interface MockJob { job: Record<string, unknown>; bytes?: Buffer }
+
+function studyAutomation(page: Page, original: Buffer, options: { holdSecond?: boolean } = {}) {
+  const submissions: StudySubmission[] = [];
+  const jobs = new Map<string, MockJob>();
+  const state = { starts: 0, acks: 0, cancels: 0, artifacts: 0, storedBeforeAck: true };
+  async function handle(route: Route, url: URL, method: string) {
+    if (method === "OPTIONS") return route.fulfill({ status: 204, headers: corsHeaders });
+    const json = (value: unknown) => route.fulfill({ status: 200, headers: corsHeaders, contentType: "application/json", body: JSON.stringify(value) });
+    if (url.pathname.endsWith("/status")) return json({ connected: true, available: true, reason: "本地验收服务", provider: "browser", style_reference: true });
+    if (url.pathname.endsWith("/runs") && method === "POST") {
+      state.starts++;
+      const body = route.request().postDataJSON() as StudySubmission;
+      submissions.push(body);
+      const meta = {
+        ...body,
+        prompt_sha256: sha256(body.prompt),
+        ...(body.style_reference && { reference_sha256: body.style_reference.sha256 }),
+      };
+      if (options.holdSecond && state.starts === 2) {
+        const job = { ...meta, phase: "generating", reason: "本地测试等待" };
+        jobs.set(body.run_id, { job });
+        return json(job);
+      }
+      const bytes = fixturePage(original, state.starts);
+      const job = { ...meta, phase: "awaiting_import", sha256: sha256(bytes), mime_type: "image/png" };
+      jobs.set(body.run_id, { job, bytes });
+      return json(job);
+    }
+    if (url.pathname.endsWith("/runs") && method === "GET") return json([...jobs.values()].map(entry => entry.job));
+    const runId = url.pathname.includes("/runs/") ? decodeURIComponent(url.pathname.split("/runs/")[1].split("/")[0]) : "";
+    const entry = jobs.get(runId);
+    if (url.pathname.endsWith("/artifact")) {
+      state.artifacts++;
+      if (!entry?.bytes || typeof entry.job.sha256 !== "string") return route.fulfill({ status: 404, headers: corsHeaders });
+      return route.fulfill({ status: 200, headers: { ...corsHeaders, "X-Entwurf-Sha256": entry.job.sha256 }, contentType: "image/png", body: entry.bytes });
+    }
+    if (url.pathname.endsWith("/cancel")) {
+      state.cancels++;
+      if (entry) entry.job = { ...entry.job, phase: "cancelled" };
+      return json(entry?.job ?? { error: "run_not_found" });
+    }
+    if (url.pathname.endsWith("/ack")) {
+      state.acks++;
+      const expected = entry?.job.sha256;
+      if (typeof expected === "string") {
+        state.storedBeforeAck = state.storedBeforeAck && await page.evaluate(async (sha: string) => {
+          const db = await new Promise<IDBDatabase>((resolve, reject) => { const request = indexedDB.open("entwurf.workspace.v1"); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+          return new Promise<boolean>(resolve => {
+            const request = db.transaction("files", "readonly").objectStore("files").openCursor();
+            request.onsuccess = () => { const cursor = request.result; if (!cursor) { db.close(); resolve(false); return; } if (String(cursor.key).endsWith("/project.json")) { const project = JSON.parse(new TextDecoder().decode(cursor.value)); if (project.generated_images?.some((image: { sha256: string }) => image.sha256 === sha)) { db.close(); resolve(true); return; } } cursor.continue(); };
+          });
+        }, expected);
+      }
+      if (entry) entry.job = { ...entry.job, phase: "completed" };
+      return json(entry?.job ?? { error: "run_not_found" });
+    }
+    if (runId && method === "GET") {
+      if (!entry) return route.fulfill({ status: 404, headers: corsHeaders });
+      return json(entry.job);
+    }
+    return route.fulfill({ status: 404, headers: corsHeaders });
+  }
+  return { handle, submissions, state };
+}
+
+async function offlineAutomation(page: Page, context: BrowserContext, baseURL: string | undefined,
+  handle: (route: Route, url: URL, method: string) => Promise<void> | void) {
+  const local = new URL(baseURL!).origin;
+  const external: string[] = [];
+  await context.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (/^https?:$/.test(url.protocol)) {
+      if (url.hostname === "chatgpt.com" || url.hostname.endsWith(".chatgpt.com") || (url.origin !== local && url.origin !== automationOrigin)) {
+        external.push(url.origin + url.pathname);
+        return route.abort();
+      }
+      if (url.origin === automationOrigin) {
+        if (!url.pathname.startsWith("/api/automation/")) {
+          external.push(url.origin + url.pathname);
+          return route.abort();
+        }
+        return handle(route, url, request.method());
+      }
+    }
+    return route.continue();
+  });
+  await page.addInitScript(() => localStorage.setItem("entwurf.automation-access.v1", JSON.stringify({ token: "fixture-only", base_url: "http://127.0.0.1:48123" })));
+  return external;
+}
+
+async function expectPdfPages(page: Page, count: number) {
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "下载 PDF", exact: true }).click();
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toMatch(/\.pdf$/i);
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const document = await getDocument({ data: new Uint8Array(await readFile((await file.path())!)) }).promise;
+  expect(document.numPages).toBe(count);
+  expect(await document.getOutline()).toHaveLength(count);
+  await document.destroy();
+}
+
+test("单页试印只生成第 1 页", async ({ page, context, baseURL }) => {
+  test.setTimeout(210_000);
+  const original = await readFile(fileURLToPath(new URL("../../../fixtures/public/ingestion/bilingual.png", import.meta.url)));
+  const reference = await readFile(fileURLToPath(new URL("../public/icon.png", import.meta.url)));
+  const referenceSha = sha256(reference);
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const mock = studyAutomation(page, original);
+  const external = await offlineAutomation(page, context, baseURL, mock.handle);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.goto("./");
+  await expect(page.getByLabel("选择风格参考图")).toBeEnabled({ timeout: 60_000 });
+  await page.getByLabel("选择风格参考图").setInputFiles({ name: "lesson-reference.png", mimeType: "image/png", buffer: reference });
+  await expect(page.getByRole("img", { name: "风格参考图预览" })).toBeVisible();
+  await button("课堂讲义").click();
+  await expect(page.getByLabel("生成页数")).toHaveValue("3");
+  await page.getByLabel("笔记内容", { exact: true }).fill("单页试印课堂讲义");
+  await button("核对出图内容").click();
+  await expect(button("确认生成 3 页")).toBeVisible();
+  expect(mock.submissions).toHaveLength(0);
+  expect(mock.state.starts).toBe(0);
+  await button("只生成第 1 页").click();
+  await expect(page.getByText("课堂讲义 · 已保存 1 / 3 页", { exact: true })).toBeVisible({ timeout: 120_000 });
+  await expect(button("继续生成第 2 至 3 页")).toBeVisible();
+  await expect(page.getByRole("progressbar", { name: "已保存页数" })).toHaveAttribute("value", "1");
+  await expect.poll(() => mock.state.starts).toBe(1);
+  await expect.poll(() => mock.state.acks).toBe(1);
+  expect(mock.state.artifacts).toBe(1);
+  expect(mock.state.storedBeforeAck).toBe(true);
+  const first = mock.submissions[0];
+  expect(first.prompt).toContain("只绘制第 1 页");
+  expect(first.prompt).toContain("单页试印课堂讲义");
+  expect(first.expected_provider).toBe("browser");
+  expect(first.style_reference?.sha256).toBe(referenceSha);
+  expect(first.style_reference?.mime_type).toBe("image/png");
+  expect(Buffer.from(first.style_reference!.base64, "base64").equals(reference)).toBe(true);
+  expect(JSON.stringify(first)).toContain(referenceSha);
+  await button("继续生成第 2 至 3 页").click();
+  await expect(page.getByText("课堂讲义 · 共 3 页", { exact: true })).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByRole("navigation", { name: "选择预览页" }).getByRole("button")).toHaveCount(3);
+  await expect.poll(() => mock.state.starts).toBe(3);
+  await expect.poll(() => mock.state.acks).toBe(3);
+  expect(mock.state.artifacts).toBe(3);
+  expect(mock.state.storedBeforeAck).toBe(true);
+  expect(mock.submissions).toHaveLength(3);
+  for (const [index, marker] of ["只绘制第 1 页", "只绘制第 2 页", "只绘制第 3 页"].entries())
+    expect(mock.submissions[index].prompt).toContain(marker);
+  expect(new Set(mock.submissions.map(item => item.run_id)).size).toBe(3);
+  expect(new Set(mock.submissions.map(item => item.task_id)).size).toBe(1);
+  expect(new Set(mock.submissions.map(item => item.base_version_id)).size).toBe(1);
+  expect(mock.submissions.every(item => item.style_reference?.sha256 === referenceSha)).toBe(true);
+  await expectPdfPages(page, 3);
+  expect(external).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("停止生成后恢复", async ({ page, context, baseURL }) => {
+  test.setTimeout(210_000);
+  const original = await readFile(fileURLToPath(new URL("../../../fixtures/public/ingestion/bilingual.png", import.meta.url)));
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const mock = studyAutomation(page, original, { holdSecond: true });
+  const external = await offlineAutomation(page, context, baseURL, mock.handle);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.goto("./");
+  await button("课堂讲义").click();
+  await expect(page.getByLabel("生成页数")).toHaveValue("3");
+  await page.getByLabel("笔记内容", { exact: true }).fill("停止后恢复的三页讲义");
+  await button("生成讲义").click();
+  await expect.poll(() => mock.state.starts, { timeout: 120_000 }).toBe(2);
+  await expect.poll(() => mock.state.acks).toBe(1);
+  await expect(page.getByText("正在生成图片", { exact: true })).toBeVisible({ timeout: 15_000 });
+  const stop = button("停止生成");
+  await expect(stop).toBeEnabled();
+  await stop.click();
+  await expect(page.getByRole("alert")).toContainText("已停止后续生成", { timeout: 15_000 });
+  await expect.poll(() => mock.state.cancels).toBe(1);
+  await expect(page.getByText("课堂讲义 · 已保存 1 / 3 页", { exact: true })).toBeVisible();
+  await expect(page.getByRole("progressbar", { name: "已保存页数" })).toHaveAttribute("value", "1");
+  await expect(button("继续生成第 2 至 3 页")).toBeEnabled();
+  expect(mock.state.starts).toBe(2);
+  expect(mock.state.acks).toBe(1);
+  expect(mock.state.artifacts).toBe(1);
+  await button("继续生成第 2 至 3 页").click();
+  await expect(page.getByText("课堂讲义 · 共 3 页", { exact: true })).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByRole("navigation", { name: "选择预览页" }).getByRole("button")).toHaveCount(3);
+  await expect.poll(() => mock.state.starts).toBe(4);
+  await expect.poll(() => mock.state.acks).toBe(3);
+  expect(mock.state.cancels).toBe(1);
+  expect(mock.state.artifacts).toBe(3);
+  expect(mock.state.storedBeforeAck).toBe(true);
+  expect(mock.submissions).toHaveLength(4);
+  expect(new Set(mock.submissions.map(item => item.run_id)).size).toBe(4);
+  expect(new Set(mock.submissions.map(item => item.task_id)).size).toBe(1);
+  expect(new Set(mock.submissions.map(item => item.base_version_id)).size).toBe(1);
+  expect(mock.submissions[0].prompt).toContain("只绘制第 1 页");
+  expect(mock.submissions[1].prompt).toContain("只绘制第 2 页");
+  expect(mock.submissions[2].prompt).toBe(mock.submissions[1].prompt);
+  expect(mock.submissions[3].prompt).toContain("只绘制第 3 页");
+  expect(mock.submissions.filter(item => item.prompt.includes("只绘制第 1 页"))).toHaveLength(1);
+  expect(mock.submissions.slice(1).every(item => item.prompt !== mock.submissions[0].prompt)).toBe(true);
+  expect(new Set(mock.submissions.map(item => item.prompt)).size).toBe(3);
+  await expectPdfPages(page, 3);
+  expect(external).toEqual([]);
+  expect(errors).toEqual([]);
+});
 
 for (const scenario of ["note", "handout", "review", "mind-map", "success", "corrupt", "stale", "reject", "paused", "unknown"] as const) test(`automation recovery ${scenario}: real persistence and bounded retries`, async ({ page }) => {
   const study = ["handout", "review", "mind-map"].includes(scenario);

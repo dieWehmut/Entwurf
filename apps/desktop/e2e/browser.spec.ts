@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
 
@@ -205,6 +206,7 @@ test("刷新后只恢复参考图指纹，手动导入时拦截相同原件", as
   });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const reference = { name: "lesson-reference.png", mimeType: "image/png", buffer: await readFile(fileURLToPath(new URL("../public/icon.png", import.meta.url))) };
+  const referenceHash = createHash("sha256").update(reference.buffer).digest("hex");
   await page.goto("./");
   await expect(page.getByLabel("选择风格参考图")).toBeEnabled();
   await page.getByLabel("选择风格参考图").setInputFiles(reference);
@@ -217,6 +219,9 @@ test("刷新后只恢复参考图指纹，手动导入时拦截相同原件", as
   await expect(page.getByText("在 ChatGPT 网页生成并下载原图。这里只整理文字，不会自动发送。", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("本页出图要求")).toHaveValue(/参考图讲义/);
+  const restored = await page.evaluate(() => Array.from({ length: sessionStorage.length }, (_, index) => sessionStorage.getItem(sessionStorage.key(index)!) ?? "").join("\n"));
+  expect(restored).toContain(`"referenceHash":"${referenceHash}"`);
+  expect(restored).not.toContain(reference.buffer.toString("base64"));
   await expect(page.getByRole("button", { name: "重新选择参考图", exact: true })).toBeVisible();
   await expect(page.getByText("请在 ChatGPT 图像页附上同一张参考图，再粘贴要求。", { exact: true })).toBeVisible();
   await page.getByLabel("选择本页原图").setInputFiles(reference);
