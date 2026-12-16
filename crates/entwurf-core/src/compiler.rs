@@ -217,16 +217,51 @@ fn prepare_once(
     Ok(prepared)
 }
 
-pub fn compile(
+/// Export artifacts rendered and serialized in memory. Nothing is written to
+/// the output directory until `publish` is called.
+#[derive(Debug)]
+pub struct RenderedExport {
+    output_dir: PathBuf,
+    write_manifest: bool,
+    data: Vec<(String, String, Vec<u8>)>,
+    artifacts: ArtifactSet,
+}
+
+impl RenderedExport {
+    pub fn artifacts(&self) -> &ArtifactSet {
+        &self.artifacts
+    }
+
+    pub fn into_artifacts(self) -> ArtifactSet {
+        self.artifacts
+    }
+
+    /// Publish the rendered files. A non-empty directory is only accepted when
+    /// it is a previous Entwurf export (a valid project mirror or manifest);
+    /// stale files are removed only when the previous manifest recorded them.
+    pub fn publish(&self) -> Result<()> {
+        publish_rendered(&self.output_dir, self.write_manifest, &self.data)
+    }
+}
+
+/// Reject an output directory that already contains files not produced by
+/// Entwurf. Existing Entwurf exports and projects remain valid targets so they
+/// can be refreshed in place without touching unrelated files.
+pub fn verify_output_directory(output_dir: &Path) -> Result<()> {
+    inspect_output_directory(output_dir).map(|_| ())
+}
+
+pub fn render(
     ir: &KnowledgeIr,
     style: &StyleSpec,
     options: &CompileOptions,
-) -> Result<ArtifactSet> {
+) -> Result<RenderedExport> {
     if !options.raster_dpi.is_finite() || options.raster_dpi < 1.0 || options.raster_dpi > 600.0 {
         return Err(EntwurfError::Render(
             "raster DPI must be between 1 and 600".into(),
         ));
     }
+    verify_output_directory(&options.output_dir)?;
     let prepared = prepare(ir, style, options)?;
     if !prepared.validation.is_passing() {
         return Err(EntwurfError::ValidationBlocked {
@@ -304,26 +339,7 @@ pub fn compile(
                 .map_err(|e| EntwurfError::Export(e.to_string()))?,
         ));
     }
-    // Finish every validation, shape, and raster operation before publishing any
-    // artifact. A failed formula or glyph never leaves a half-exported bundle.
-    fs::create_dir_all(&options.output_dir)
-        .map_err(|e| EntwurfError::write(&options.output_dir, e))?;
-    for (_, name, bytes) in &data {
-        let path = options.output_dir.join(name);
-        crate::storage::write_atomic(&path, bytes)?;
-    }
-    let managed = regex::Regex::new(r"^(page-[0-9]+\.svg|preview-[0-9]+\.png|manifest\.json)$")
-        .expect("static pattern");
-    for entry in
-        fs::read_dir(&options.output_dir).map_err(|e| EntwurfError::read(&options.output_dir, e))?
-    {
-        let entry = entry.map_err(|e| EntwurfError::read(&options.output_dir, e))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if managed.is_match(&name) && !data.iter().any(|(_, current, _)| *current == name) {
-            fs::remove_file(entry.path()).map_err(|e| EntwurfError::write(entry.path(), e))?;
-        }
-    }
-    Ok(ArtifactSet {
+    let artifacts = ArtifactSet {
         svg_paths: (1..=scene.pages().len())
             .map(|i| options.output_dir.join(format!("page-{i:02}.svg")))
             .collect(),
@@ -343,7 +359,152 @@ pub fn compile(
         visual_repairs: prepared.visual_repairs,
         visual_plan_warnings: prepared.visual_plan_warnings,
         visual_plan_status: prepared.visual_plan_status,
+    };
+    Ok(RenderedExport {
+        output_dir: options.output_dir.clone(),
+        write_manifest: options.write_manifest,
+        data,
+        artifacts,
     })
+}
+
+pub fn compile(
+    ir: &KnowledgeIr,
+    style: &StyleSpec,
+    options: &CompileOptions,
+) -> Result<ArtifactSet> {
+    let rendered = render(ir, style, options)?;
+    rendered.publish()?;
+    Ok(rendered.into_artifacts())
+}
+
+#[derive(Default)]
+struct OutputInspection {
+    recorded_files: Vec<String>,
+    had_manifest: bool,
+}
+
+fn is_digits(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn is_tool_output_name(name: &str) -> bool {
+    let single_component = matches!(
+        Path::new(name).components().collect::<Vec<_>>().as_slice(),
+        [std::path::Component::Normal(_)]
+    );
+    if !single_component {
+        return false;
+    }
+    if matches!(
+        name,
+        "manifest.json" | "entwurf.pdf" | "knowledge.ir.json" | "layout.json"
+    ) {
+        return true;
+    }
+    name.strip_prefix("page-")
+        .and_then(|rest| rest.strip_suffix(".svg"))
+        .is_some_and(is_digits)
+        || name
+            .strip_prefix("preview-")
+            .and_then(|rest| rest.strip_suffix(".png"))
+            .is_some_and(is_digits)
+}
+
+/// Accept only manifests with the exact shape this compiler writes. A random
+/// user `manifest.json` must not make the directory look tool-owned.
+fn owned_manifest_files(bytes: &[u8]) -> Option<Vec<String>> {
+    let manifest: ArtifactManifest = serde_json::from_slice(bytes).ok()?;
+    if manifest.schema_version != 1
+        || manifest.project_id.is_empty()
+        || manifest.task_id.is_empty()
+        || manifest.ir_id.is_empty()
+        || manifest.ir_hash.len() != 64
+        || !manifest
+            .ir_hash
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+        || manifest.files.is_empty()
+    {
+        return None;
+    }
+    let mut files = Vec::with_capacity(manifest.files.len());
+    for file in &manifest.files {
+        if !is_tool_output_name(&file.path) {
+            return None;
+        }
+        files.push(file.path.clone());
+    }
+    Some(files)
+}
+
+fn inspect_output_directory(output_dir: &Path) -> Result<OutputInspection> {
+    if !fs::exists(output_dir) {
+        return Ok(OutputInspection::default());
+    }
+    let mut entries =
+        fs::read_dir(output_dir).map_err(|error| EntwurfError::read(output_dir, error))?;
+    match entries.next() {
+        None => return Ok(OutputInspection::default()),
+        Some(Err(error)) => return Err(EntwurfError::read(output_dir, error)),
+        Some(Ok(_)) => {}
+    }
+    let manifest_path = output_dir.join("manifest.json");
+    let manifest_files = match fs::read(&manifest_path) {
+        Ok(bytes) => owned_manifest_files(&bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(EntwurfError::read(&manifest_path, error)),
+    };
+    let had_manifest = manifest_files.is_some();
+    let paths = crate::storage::ProjectPaths::new(output_dir);
+    let has_project = matches!(
+        crate::storage::read_project_mirror(&paths),
+        Ok(Some(_))
+    );
+    if had_manifest || has_project {
+        return Ok(OutputInspection {
+            recorded_files: manifest_files.unwrap_or_default(),
+            had_manifest,
+        });
+    }
+    Err(EntwurfError::InvalidInput(format!(
+        "output directory {} is not empty and was not created by Entwurf; refusing to overwrite or delete existing files (choose an empty --out directory)",
+        output_dir.display()
+    )))
+}
+
+// Finish every validation, shape, and raster operation before publishing any
+// artifact. A failed formula, glyph, or project update never leaves a
+// half-exported bundle.
+fn publish_rendered(
+    output_dir: &Path,
+    write_manifest: bool,
+    data: &[(String, String, Vec<u8>)],
+) -> Result<()> {
+    let inspection = inspect_output_directory(output_dir)?;
+    fs::create_dir_all(output_dir).map_err(|e| EntwurfError::write(output_dir, e))?;
+    for (_, name, bytes) in data {
+        let path = output_dir.join(name);
+        crate::storage::write_atomic(&path, bytes)?;
+    }
+    let mut cleanup = inspection.recorded_files;
+    if !write_manifest && inspection.had_manifest {
+        cleanup.push("manifest.json".into());
+    }
+    for name in cleanup {
+        if !is_tool_output_name(&name)
+            || data.iter().any(|(_, current, _)| current == &name)
+        {
+            continue;
+        }
+        let path = output_dir.join(&name);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(EntwurfError::write(&path, error)),
+        }
+    }
+    Ok(())
 }
 
 /// Outlined glyphs need an accessible document name for SVG readers.

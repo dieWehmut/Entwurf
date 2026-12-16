@@ -359,3 +359,272 @@ fn fixture_review_refuses_changed_formula_and_retains_unrelated_uncertainty() {
         .unwrap()
         .is_passing());
 }
+
+fn reviewed_cli_snapshot(dir: &Path) -> PathBuf {
+    let source = dir.join("probability-chapter.md");
+    fs::write(&source, PUBLIC_SOURCE).unwrap();
+    persisted_reviewed_public(
+        &source,
+        &ProjectPaths::new(dir.join("review-store")),
+        "fixture-project",
+        "fixture-task",
+    )
+    .1
+}
+
+#[test]
+fn cli_unknown_command_fails_while_help_stays_on_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    let typo = Command::new(env!("CARGO_BIN_EXE_entwurf"))
+        .arg("--out")
+        .arg(dir.path().join("out"))
+        .arg(public_source())
+        .output()
+        .unwrap();
+    assert!(!typo.status.success());
+    let stdout = String::from_utf8_lossy(&typo.stdout);
+    let stderr = String::from_utf8_lossy(&typo.stderr);
+    assert!(
+        !stdout.contains("Usage:"),
+        "usage leaked to stdout: {stdout}"
+    );
+    assert!(stderr.contains("unknown command"), "stderr: {stderr}");
+    assert!(!dir.path().join("out").exists());
+
+    for help_args in [vec!["--help"], vec![]] {
+        let help = Command::new(env!("CARGO_BIN_EXE_entwurf"))
+            .args(&help_args)
+            .output()
+            .unwrap();
+        assert!(help.status.success());
+        assert!(String::from_utf8_lossy(&help.stdout).contains("Usage:"));
+        assert!(help.stderr.is_empty());
+    }
+}
+
+#[test]
+fn cli_recompile_same_output_updates_consistently() {
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = reviewed_cli_snapshot(dir.path());
+    let output = dir.path().join("输出 目录");
+    let run = |title: &str| {
+        let result = Command::new(env!("CARGO_BIN_EXE_entwurf"))
+            .arg("compile")
+            .arg("--ir")
+            .arg(&snapshot)
+            .arg("--out")
+            .arg(&output)
+            .arg("--title")
+            .arg(title)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    run("概率论验收");
+    let first_project = load_project(&ProjectPaths::new(&output)).unwrap();
+    let first_manifest = fs::read(output.join("manifest.json")).unwrap();
+    run("概率论验收 第二版");
+    let project = load_project(&ProjectPaths::new(&output)).unwrap();
+    assert_eq!(project.id, first_project.id, "project identity changed");
+    assert_eq!(project.name, "概率论验收 第二版");
+    assert_eq!(project.tasks.len(), 1, "recompile added another task");
+    let task = &project.tasks[0];
+    assert_eq!(task.id, first_project.tasks[0].id);
+    assert_eq!(task.title, "概率论验收 第二版");
+    assert_eq!(task.versions.len(), 2);
+    assert_ne!(
+        fs::read(output.join("manifest.json")).unwrap(),
+        first_manifest,
+        "second compile did not update the manifest"
+    );
+    let exported = load_ir(&output.join("knowledge.ir.json")).unwrap();
+    assert_eq!(exported.project_id, project.id);
+    assert_eq!(exported.task_id, task.id);
+    assert_eq!(exported.title, "概率论验收 第二版");
+    assert_eq!(
+        serde_json::to_value(&exported).unwrap(),
+        serde_json::to_value(project.current_ir(&task.id).unwrap()).unwrap()
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(output.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["project_id"], project.id);
+    assert_eq!(manifest["task_id"], task.id);
+    assert_eq!(manifest["ir_id"], exported.id);
+    let envelope = fs::read_to_string(output.join("task-envelope.md")).unwrap();
+    assert!(envelope.contains(project.id.as_str()));
+    assert!(envelope.contains(task.id.as_str()));
+    for file in [
+        "entwurf.pdf",
+        "page-01.svg",
+        "preview-01.png",
+        "layout.json",
+        "project.json",
+        "knowledge.ir.json",
+    ] {
+        assert!(output.join(file).exists(), "missing {file}");
+    }
+}
+
+#[test]
+fn cli_failed_recompile_preserves_existing_artifacts_and_envelope() {
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = reviewed_cli_snapshot(dir.path());
+    let output = dir.path().join("out");
+    let first = Command::new(env!("CARGO_BIN_EXE_entwurf"))
+        .arg("compile")
+        .arg("--ir")
+        .arg(&snapshot)
+        .arg("--out")
+        .arg(&output)
+        .arg("--title")
+        .arg("稳定输出")
+        .output()
+        .unwrap();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let tracked = [
+        "manifest.json",
+        "knowledge.ir.json",
+        "task-envelope.md",
+        "page-01.svg",
+        "preview-01.png",
+        "entwurf.pdf",
+        "layout.json",
+        "project.json",
+    ];
+    let before: Vec<_> = tracked
+        .iter()
+        .map(|name| fs::read(output.join(name)).unwrap())
+        .collect();
+    // Raw unreviewed input fails validation on the second compile.
+    let second = Command::new(env!("CARGO_BIN_EXE_entwurf"))
+        .arg("compile")
+        .arg(public_source())
+        .arg("--out")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!second.status.success());
+    assert!(String::from_utf8_lossy(&second.stderr).contains("blocking finding"));
+    for (name, bytes) in tracked.iter().zip(before) {
+        assert_eq!(
+            fs::read(output.join(name)).unwrap(),
+            bytes,
+            "{name} changed after a failed recompile"
+        );
+    }
+    let project = load_project(&ProjectPaths::new(&output)).unwrap();
+    assert_eq!(project.tasks.len(), 1);
+    assert_eq!(project.tasks[0].versions.len(), 1);
+}
+
+#[test]
+fn cli_refuses_foreign_output_directory_without_touching_user_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let snapshot = reviewed_cli_snapshot(dir.path());
+    let output = dir.path().join("user folder");
+    fs::create_dir_all(&output).unwrap();
+    fs::write(output.join("preview-1.png"), b"user preview").unwrap();
+    fs::write(output.join("manifest.json"), b"{\"owner\":\"user\"}").unwrap();
+    fs::write(output.join("page-1.svg"), b"user svg").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_entwurf"))
+        .arg("compile")
+        .arg("--ir")
+        .arg(&snapshot)
+        .arg("--out")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("not created by Entwurf"), "{stderr}");
+    assert_eq!(
+        fs::read(output.join("preview-1.png")).unwrap(),
+        b"user preview"
+    );
+    assert_eq!(
+        fs::read(output.join("manifest.json")).unwrap(),
+        b"{\"owner\":\"user\"}"
+    );
+    assert_eq!(fs::read(output.join("page-1.svg")).unwrap(), b"user svg");
+    assert!(!output.join("project.json").exists());
+    assert!(!output.join("task-envelope.md").exists());
+    assert!(!output.join("entwurf.pdf").exists());
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 3);
+}
+
+#[test]
+fn compiler_refuses_foreign_output_and_only_cleans_manifest_recorded_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("reviewed.md");
+    fs::write(&source, PUBLIC_SOURCE).unwrap();
+    let (ir, _) = persisted_reviewed_public(
+        &source,
+        &ProjectPaths::new(dir.path().join("review")),
+        "p",
+        "t",
+    );
+    let style = StyleSpec::default();
+    let foreign = dir.path().join("foreign");
+    fs::create_dir_all(&foreign).unwrap();
+    fs::write(foreign.join("preview-1.png"), b"user preview").unwrap();
+    fs::write(foreign.join("manifest.json"), b"user manifest").unwrap();
+    let error = compile(&ir, &style, &CompileOptions::new(&foreign)).unwrap_err();
+    assert!(
+        error.to_string().contains("not created by Entwurf"),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read(foreign.join("preview-1.png")).unwrap(),
+        b"user preview"
+    );
+    assert_eq!(
+        fs::read(foreign.join("manifest.json")).unwrap(),
+        b"user manifest"
+    );
+
+    let export = dir.path().join("export");
+    let mut options = CompileOptions::new(&export);
+    options.raster_dpi = 72.0;
+    compile(&ir, &style, &options).unwrap();
+    let manifest_path = export.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    let zero_hash = "0".repeat(64);
+    let files = manifest["files"].as_array_mut().unwrap();
+    for name in ["page-77.svg", "preview-77.png"] {
+        files.push(serde_json::json!({
+            "role": "stale",
+            "path": name,
+            "bytes": 5,
+            "sha256": zero_hash,
+        }));
+    }
+    fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    fs::write(export.join("page-77.svg"), b"stale").unwrap();
+    fs::write(export.join("preview-77.png"), b"stale").unwrap();
+    fs::write(export.join("page-99.svg"), b"user page").unwrap();
+    fs::write(export.join("preview-9.png"), b"user preview").unwrap();
+    compile(&ir, &style, &options).unwrap();
+    assert!(!export.join("page-77.svg").exists());
+    assert!(!export.join("preview-77.png").exists());
+    assert_eq!(fs::read(export.join("page-99.svg")).unwrap(), b"user page");
+    assert_eq!(
+        fs::read(export.join("preview-9.png")).unwrap(),
+        b"user preview"
+    );
+    let reloaded: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    assert!(reloaded["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|file| file["path"] != "page-77.svg"));
+}

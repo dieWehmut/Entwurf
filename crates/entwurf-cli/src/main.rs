@@ -2,11 +2,13 @@ use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use entwurf_core::compiler::{compile, CompileOptions};
+use entwurf_core::compiler::{render, verify_output_directory, CompileOptions};
 use entwurf_core::ingest::{ingest_paths, IngestOptions};
 use entwurf_core::project::{Project, VersionReason};
 use entwurf_core::prompt::build_prompt;
-use entwurf_core::storage::{load_ir, save_ir, save_project, ProjectPaths};
+use entwurf_core::storage::{
+    load_ir, load_project, save_ir, save_project, write_atomic, ProjectPaths,
+};
 use entwurf_core::StyleSpec;
 
 fn main() -> ExitCode {
@@ -28,10 +30,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("entwurf {}", entwurf_core::VERSION);
             Ok(())
         }
-        _ => {
+        Some("--help") | Some("-h") | Some("help") | None => {
             usage();
             Ok(())
         }
+        Some(command) => Err(format!("unknown command: {command}").into()),
     }
 }
 
@@ -69,6 +72,15 @@ fn compile_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if reviewed_ir.is_none() && inputs.is_empty() {
         return Err("compile needs source files or --ir".into());
     }
+    // Refuse unrelated non-empty directories before loading or writing any
+    // project state. Previously generated exports remain valid targets.
+    verify_output_directory(&output)?;
+    let paths = ProjectPaths::new(&output);
+    let loaded_project = if paths.project_file().exists() || paths.database_file().exists() {
+        Some(load_project(&paths)?)
+    } else {
+        None
+    };
     // The internal acceptance harness can consume an already reviewed snapshot.
     // Loading never marks nodes verified or changes the unresolved review queue.
     let imported = reviewed_ir.as_ref().map(|path| load_ir(path)).transpose()?;
@@ -78,11 +90,30 @@ fn compile_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             .map(|ir| ir.title.clone())
             .unwrap_or_else(|| "Knowledge sheet".into())
     });
-    let mut project = Project::new(title.clone());
-    let task_id = project.add_task(title.clone(), None).id.clone();
+    // Recompiling into an existing output directory updates that project in
+    // place. Reusing its immutable identity and task keeps the persisted
+    // project, exported IR, manifest and prompt consistent.
+    let (mut project, task_id) = match loaded_project {
+        Some(mut project) => {
+            let task_id = match project.tasks.first() {
+                Some(task) => task.id.clone(),
+                None => project.add_task(title.clone(), None).id.clone(),
+            };
+            project.name = title.clone();
+            if let Some(task) = project.task_mut(&task_id) {
+                task.title = title.clone();
+            }
+            (project, task_id)
+        }
+        None => {
+            let mut project = Project::new(title.clone());
+            let task_id = project.add_task(title.clone(), None).id.clone();
+            (project, task_id)
+        }
+    };
     let (ir, reason) = if let Some(mut ir) = imported {
-        // This is a new local project/task import. Bind identity once before
-        // compile so exports, manifests, prompt and persisted snapshots agree.
+        // Bind identity once before compile so exports, manifests, prompt and
+        // persisted snapshots agree with the owning local project/task.
         ir.id = entwurf_core::new_id();
         ir.project_id = project.id.clone();
         ir.task_id = task_id.clone();
@@ -98,10 +129,12 @@ fn compile_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     };
     let style = StyleSpec::default();
     let compile_options = CompileOptions::new(&output);
-    let artifacts = compile(&ir, &style, &compile_options)?;
-    save_ir(&ProjectPaths::new(&output), &ir.task_id, &ir)?;
+    // Validate and render every artifact in memory before touching the output
+    // directory. A rejected compile leaves existing artifacts and prompt intact.
+    let rendered = render(&ir, &style, &compile_options)?;
+    let artifacts = rendered.artifacts();
     let prompt = build_prompt(&ir, &style, 1, "")?;
-    std::fs::write(output.join("task-envelope.md"), prompt.markdown)?;
+    save_ir(&paths, &ir.task_id, &ir)?;
     let version = project.save_version(&task_id, ir, reason)?;
     let layout = entwurf_core::layout::layout(
         project.current_ir(&task_id).ok_or("missing IR")?,
@@ -137,7 +170,11 @@ fn compile_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             ir: artifacts.ir_path.display().to_string(),
         },
     )?;
-    save_project(&ProjectPaths::new(&output), &project)?;
+    // Persist and validate the project before publishing any new artifact or
+    // replacing the envelope, so a rejected update cannot leave mixed output.
+    save_project(&paths, &project)?;
+    rendered.publish()?;
+    write_atomic(&output.join("task-envelope.md"), prompt.markdown.as_bytes())?;
     println!(
         "compiled {} -> {} ({} pages, SVG/PNG/PDF/manifest)",
         if reviewed_ir.is_some() {
