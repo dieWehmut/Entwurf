@@ -158,7 +158,7 @@ impl Projects {
     }
 
     pub fn list(&mut self) -> Result<Value> {
-        check_dir(&self.root).map_err(|_| StatusCode::FORBIDDEN)?;
+        check_dir(&self.root).map_err(|_| StatusCode::CONFLICT)?;
         let mut folders = HashMap::new();
         let mut items = Vec::new();
         for entry in fs::read_dir(&self.root).map_err(|_| StatusCode::CONFLICT)? {
@@ -186,10 +186,10 @@ impl Projects {
         if matches!(name, "." | "..") || name.contains(['/', '\\', ':']) {
             return Err(StatusCode::BAD_REQUEST);
         }
-        check_dir(&self.root).map_err(|_| StatusCode::FORBIDDEN)?;
+        check_dir(&self.root).map_err(|_| StatusCode::CONFLICT)?;
         let folder = self.root.join(format!("entwurf-{}", Uuid::new_v4()));
         fs::create_dir(&folder).map_err(|_| StatusCode::CONFLICT)?;
-        check_dir(&folder).map_err(|_| StatusCode::FORBIDDEN)?;
+        check_dir(&folder).map_err(|_| StatusCode::CONFLICT)?;
         let ws = Workspace::create(&folder, name).map_err(|_| StatusCode::CONFLICT)?;
         let response = detail(&folder, ws.project());
         self.folders.insert(handle(&folder, ws.project()), folder);
@@ -198,8 +198,8 @@ impl Projects {
 
     fn open(&self, key: &str) -> Result<Workspace> {
         let folder = self.folders.get(key).ok_or(StatusCode::NOT_FOUND)?;
-        check_dir(&self.root).map_err(|_| StatusCode::FORBIDDEN)?;
-        check_tree(folder).map_err(|_| StatusCode::FORBIDDEN)?;
+        check_dir(&self.root).map_err(|_| StatusCode::CONFLICT)?;
+        check_tree(folder).map_err(|_| StatusCode::CONFLICT)?;
         let ws = Workspace::open(folder).map_err(|_| StatusCode::CONFLICT)?;
         if key != handle(folder, ws.project()) {
             return Err(StatusCode::CONFLICT);
@@ -272,41 +272,41 @@ impl Projects {
                 "image/png" | "image/jpeg" | "image/webp"
             )
         {
-            return Err(StatusCode::FORBIDDEN);
+            return Err(StatusCode::CONFLICT);
         }
         let directory = ws.root().join("generated");
         if !directory.exists() {
             return Err(StatusCode::NOT_FOUND);
         }
-        check_dir(&directory).map_err(|_| StatusCode::FORBIDDEN)?;
+        check_dir(&directory).map_err(|_| StatusCode::CONFLICT)?;
         let path = directory.join(&image.sha256);
         let meta = checked_metadata(&path).map_err(|e| {
             if e.kind() == io::ErrorKind::NotFound {
                 StatusCode::NOT_FOUND
             } else {
-                StatusCode::FORBIDDEN
+                StatusCode::CONFLICT
             }
         })?;
         if !meta.is_file()
             || meta.len() != image.byte_len
-            || fs::canonicalize(&path).map_err(|_| StatusCode::FORBIDDEN)? != path
+            || fs::canonicalize(&path).map_err(|_| StatusCode::CONFLICT)? != path
         {
-            return Err(StatusCode::FORBIDDEN);
+            return Err(StatusCode::CONFLICT);
         }
-        let file = fs::File::open(&path).map_err(|_| StatusCode::FORBIDDEN)?;
-        let opened = file.metadata().map_err(|_| StatusCode::FORBIDDEN)?;
+        let file = fs::File::open(&path).map_err(|_| StatusCode::CONFLICT)?;
+        let opened = file.metadata().map_err(|_| StatusCode::CONFLICT)?;
         if !opened.is_file() || opened.len() != image.byte_len {
-            return Err(StatusCode::FORBIDDEN);
+            return Err(StatusCode::CONFLICT);
         }
         let mut bytes = Vec::new();
         file.take(MAX_IMAGE_BYTES + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| StatusCode::FORBIDDEN)?;
+            .map_err(|_| StatusCode::CONFLICT)?;
         if bytes.len() as u64 != image.byte_len
             || format!("{:x}", Sha256::digest(&bytes)) != image.sha256
             || !mime_matches_bytes(&image.mime_type, &bytes)
         {
-            return Err(StatusCode::FORBIDDEN);
+            return Err(StatusCode::CONFLICT);
         }
         Ok((image.mime_type.clone(), bytes))
     }

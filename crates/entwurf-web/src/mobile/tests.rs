@@ -236,7 +236,7 @@ fn linked_file_added_after_discovery_blocks_access() {
     let key = project["key"].as_str().unwrap();
     assert_eq!(
         store.create_task(key, "拒绝", None),
-        Err(StatusCode::FORBIDDEN)
+        Err(StatusCode::CONFLICT)
     );
     assert_eq!(store.list().unwrap()["projects"], json!([]));
     assert_eq!(fs::read_to_string(outside).unwrap(), "private");
@@ -261,7 +261,7 @@ fn rejects_symlinked_projects_and_nested_storage() {
     .unwrap();
     assert_eq!(
         store.project(project["key"].as_str().unwrap()),
-        Err(StatusCode::FORBIDDEN)
+        Err(StatusCode::CONFLICT)
     );
     assert_eq!(store.list().unwrap()["projects"], json!([]));
 }
@@ -473,7 +473,7 @@ async fn image_endpoint_rejects_links_tampering_and_missing_files() {
     let stored = fixture.stored(&PNG_A);
     fs::remove_file(&stored).unwrap();
     symlink(&outside, &stored).unwrap();
-    rejected(fixture.get(&fixture.task), StatusCode::FORBIDDEN).await;
+    rejected(fixture.get(&fixture.task), StatusCode::CONFLICT).await;
 
     // A symlinked generated directory is refused as well.
     let fixture = Images::start().await;
@@ -482,7 +482,7 @@ async fn image_endpoint_rejects_links_tampering_and_missing_files() {
     let moved = fixture.server.dir.path().join("moved-generated");
     fs::rename(&generated, &moved).unwrap();
     symlink(&moved, &generated).unwrap();
-    rejected(fixture.get(&fixture.task), StatusCode::FORBIDDEN).await;
+    rejected(fixture.get(&fixture.task), StatusCode::CONFLICT).await;
 
     // Hard links out of the project are refused.
     let fixture = Images::start().await;
@@ -492,13 +492,13 @@ async fn image_endpoint_rejects_links_tampering_and_missing_files() {
         fixture.server.dir.path().join("hard.png"),
     )
     .unwrap();
-    rejected(fixture.get(&fixture.task), StatusCode::FORBIDDEN).await;
+    rejected(fixture.get(&fixture.task), StatusCode::CONFLICT).await;
 
     // Same-size content swaps fail the SHA-256 check.
     let fixture = Images::start().await;
     fixture.import(&fixture.task, "run-a", &PNG_A);
     fs::write(fixture.stored(&PNG_A), PNG_B).unwrap();
-    rejected(fixture.get(&fixture.task), StatusCode::FORBIDDEN).await;
+    rejected(fixture.get(&fixture.task), StatusCode::CONFLICT).await;
 
     // Size drift is refused before reading.
     let fixture = Images::start().await;
@@ -506,7 +506,7 @@ async fn image_endpoint_rejects_links_tampering_and_missing_files() {
     let mut grown = PNG_A.to_vec();
     grown.push(0);
     fs::write(fixture.stored(&PNG_A), grown).unwrap();
-    rejected(fixture.get(&fixture.task), StatusCode::FORBIDDEN).await;
+    rejected(fixture.get(&fixture.task), StatusCode::CONFLICT).await;
 
     // A recorded image whose file vanished is a plain 404.
     let fixture = Images::start().await;
@@ -572,7 +572,7 @@ async fn image_endpoint_ignores_json_stored_path_and_checks_mime() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.bytes().await.unwrap().as_ref(), PNG_A);
     assert_eq!(fs::read(&outside).unwrap(), PNG_B);
-    rejected(fixture.get(&fixture.plain), StatusCode::FORBIDDEN).await;
+    rejected(fixture.get(&fixture.plain), StatusCode::CONFLICT).await;
 }
 
 #[test]

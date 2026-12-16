@@ -27,11 +27,13 @@ final class Gateway {
     private static final int DEFAULT_PORT = 48124;
     private static final int MAX_BYTES = 2 * 1024 * 1024;
     private static final int MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+    private static final long IMAGE_DEADLINE_MILLIS = 30_000;
     private static final long LIFETIME = TimeUnit.HOURS.toMillis(1);
     private final String origin;
     private final long startedAt;
     private final long deadlineNanos;
-    private String token;
+    // Read by the worker and preview pool. Only an explicit 401 may clear it.
+    private volatile String token;
 
     static final class Rejected extends IOException {
         final int status;
@@ -137,8 +139,9 @@ final class Gateway {
         return request("GET", "/projects/" + segment(key) + "/tasks/" + segment(id), null);
     }
 
-    /** Verified original image, downsampled so its long edge is at most 2048px. Worker thread only. */
+    /** Verified original image, downsampled so its long edge is at most 2048px. Runs on the preview pool. */
     Bitmap preview(String key, String taskId, String sha256) throws IOException {
+        checkCancelled();
         if (timeLeft() == 0) {
             token = null;
             throw new Rejected(401);
@@ -147,7 +150,9 @@ final class Gateway {
             throw new IOException("Invalid image hash");
         }
         String route = "/projects/" + segment(key) + "/tasks/" + segment(taskId) + "/image";
-        return ImageDecoder.decode(imageBytes(route, sha256));
+        byte[] data = imageBytes(route, sha256);
+        checkCancelled();
+        return ImageDecoder.decode(data);
     }
 
     void disconnect() throws IOException, JSONException {
@@ -165,20 +170,25 @@ final class Gateway {
 
     // Same transport rules as request(): no redirects, fixed timeouts, bounded body.
     // The body is hashed while streaming and must match the task's recorded SHA-256.
+    // One overall deadline bounds trickling servers; interruption cancels promptly.
     private byte[] imageBytes(String route, String sha256) throws IOException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(IMAGE_DEADLINE_MILLIS);
         URL url = new URL(origin + "/v1" + route);
         HttpURLConnection connection = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
-            connection.setConnectTimeout(5000);
-            connection.setReadTimeout(15000);
+            connection.setConnectTimeout(remainingMillis(deadline, 5000));
+            connection.setReadTimeout(remainingMillis(deadline, 15000));
             connection.setRequestMethod("GET");
             connection.setRequestProperty("Accept", "image/png, image/jpeg, image/webp");
             connection.setRequestProperty("Authorization", "Bearer " + token);
             int status = connection.getResponseCode();
-            if (status == 401 || status == 403) token = null;
+            // 403 is an operation-level refusal (for example an integrity
+            // conflict), never a reason to discard a valid session.
+            if (status == 401) token = null;
             if (status != 200) throw new Rejected(status);
+            checkDeadline(deadline);
             long declared = connection.getContentLengthLong();
             if (declared > MAX_IMAGE_BYTES) throw new IOException("Image too large");
             MessageDigest digest;
@@ -192,7 +202,11 @@ final class Gateway {
                         declared > 0 ? (int) declared : 8192);
                 byte[] buffer = new byte[8192];
                 int count;
-                while ((count = input.read(buffer)) != -1) {
+                while (true) {
+                    checkDeadline(deadline);
+                    count = input.read(buffer);
+                    if (count == -1) break;
+                    checkDeadline(deadline);
                     if (bytes.size() + count > MAX_IMAGE_BYTES) throw new IOException("Image too large");
                     digest.update(buffer, 0, count);
                     bytes.write(buffer, 0, count);
@@ -213,6 +227,21 @@ final class Gateway {
         } finally {
             connection.disconnect();
         }
+    }
+
+    private static int remainingMillis(long deadline, int limit) throws IOException {
+        checkDeadline(deadline);
+        long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+        return (int) Math.max(1, Math.min(limit, remaining));
+    }
+
+    private static void checkCancelled() throws IOException {
+        if (Thread.currentThread().isInterrupted()) throw new IOException("Preview cancelled");
+    }
+
+    private static void checkDeadline(long deadline) throws IOException {
+        checkCancelled();
+        if (System.nanoTime() - deadline >= 0) throw new IOException("Image transfer timed out");
     }
 
     private JSONObject request(String method, String route, JSONObject body)
@@ -242,7 +271,9 @@ final class Gateway {
                 }
             }
             int status = connection.getResponseCode();
-            if (status == 401 || status == 403) token = null;
+            // Only 401 invalidates credentials; 403 is an operation error
+            // (for example an integrity conflict) that leaves the session valid.
+            if (status == 401) token = null;
             if (status == 204) return new JSONObject();
             if (status != 200) throw new Rejected(status);
             try (InputStream input = connection.getInputStream()) {

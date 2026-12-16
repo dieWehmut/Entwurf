@@ -20,7 +20,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-/** Worker-thread only. The origin, token and original pairing time form one authenticated record. */
+/** Mutations are serialized by MobileViewModel. The origin, token and original pairing time form one authenticated record. */
 final class SessionStore {
     private static final String STORE = "AndroidKeyStore";
     private static final String ALIAS = "dev.entwurf.mobile.session.v1";
@@ -87,7 +87,7 @@ final class SessionStore {
         clear();
     }
 
-    @SuppressLint("ApplySharedPref") // Worker thread. Revocation must be durable before we return.
+    @SuppressLint("ApplySharedPref") // Revocation must be durable before we return.
     void clear() {
         // Complete local revocation before any potentially slow network disconnect.
         prefs.edit().remove(RECORD).commit();

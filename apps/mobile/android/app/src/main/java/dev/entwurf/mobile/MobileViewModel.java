@@ -15,8 +15,11 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Serializes session changes and network I/O. Only display state crosses to the UI. */
+/** Serializes session changes and control requests; previews use a separate cancellable pool. */
 public final class MobileViewModel extends AndroidViewModel {
     enum Screen { PAIR, PROJECTS, PROJECT, TASK }
 
@@ -67,12 +70,28 @@ public final class MobileViewModel extends AndroidViewModel {
         Page run() throws IOException, JSONException;
     }
 
+    // One preview request. Cancelling interrupts its transfer and drops any late result.
+    private static final class PreviewJob {
+        final AtomicBoolean cancelled = new AtomicBoolean();
+        volatile Future<?> future;
+
+        void cancel() {
+            cancelled.set(true);
+            Future<?> running = future;
+            if (running != null) running.cancel(true);
+        }
+    }
+
     private static final Page PAIR = new Page(null, null, null);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService previews = Executors.newCachedThreadPool();
+    private final Object previewLock = new Object();
+    private PreviewJob activePreview; // Guarded by previewLock.
+    private boolean cleared; // Guarded by previewLock.
     private final MutableLiveData<State> state = new MutableLiveData<>(new State(PAIR, false, 0, null));
     private final Handler main = new Handler(Looper.getMainLooper());
     private final SessionStore sessions;
-    private Gateway gateway; // Accessed only on the worker.
+    private volatile Gateway gateway; // Written on the worker; previews only read it.
     private boolean foreground;
     private long retryDelay = 4000;
     private final Runnable retry = () -> refresh(state.getValue().page);
@@ -105,6 +124,7 @@ public final class MobileViewModel extends AndroidViewModel {
     void selectComputer() {
         State current = state.getValue();
         if (current.busy || current.page != PAIR) return;
+        cancelPreview();
         worker.execute(sessions::clear);
         state.setValue(new State(PAIR, false, 0, null));
     }
@@ -133,21 +153,56 @@ public final class MobileViewModel extends AndroidViewModel {
 
     void preview(Page current, androidx.core.util.Consumer<android.graphics.Bitmap> result) {
         JSONObject image = current.task.optJSONObject("image");
+        cancelPreview();
         if (image == null) return;
-        worker.execute(() -> {
-            android.graphics.Bitmap bitmap = null;
+        final String key;
+        final String id;
+        final String sha256;
+        try {
+            key = current.key();
+            id = current.task.getString("id");
+            sha256 = image.getString("sha256");
+        } catch (JSONException invalid) {
+            return;
+        }
+        final Gateway session = gateway;
+        PreviewJob job = new PreviewJob();
+        synchronized (previewLock) {
+            if (cleared) return;
+            if (activePreview != null) activePreview.cancel();
+            activePreview = job;
             try {
-                if (gateway != null && gateway.timeLeft() > 0) {
-                    bitmap = gateway.preview(current.key(), current.task.getString("id"), image.getString("sha256"));
-                }
-            } catch (Exception ignored) {
-                // Images are optional. A failed preview must leave the task usable.
+                job.future = previews.submit(() -> {
+                    android.graphics.Bitmap bitmap = null;
+                    try {
+                        if (session != null && session.timeLeft() > 0) {
+                            bitmap = session.preview(key, id, sha256);
+                        }
+                    } catch (Exception ignored) {
+                        // Images are optional. A failed preview must leave the task usable.
+                    }
+                    if (job.cancelled.get() || Thread.currentThread().isInterrupted()) return;
+                    android.graphics.Bitmap finalImage = bitmap;
+                    main.post(() -> {
+                        if (!job.cancelled.get() && !previews.isShutdown()
+                                && state.getValue().page == current) {
+                            result.accept(finalImage);
+                        }
+                    });
+                });
+            } catch (RejectedExecutionException shuttingDown) {
+                activePreview = null;
             }
-            android.graphics.Bitmap finalImage = bitmap;
-            main.post(() -> {
-                if (!worker.isShutdown() && state.getValue().page == current) result.accept(finalImage);
-            });
-        });
+        }
+    }
+
+    private void cancelPreview() {
+        synchronized (previewLock) {
+            if (activePreview != null) {
+                activePreview.cancel();
+                activePreview = null;
+            }
+        }
     }
 
     void createProject(String name) {
@@ -182,10 +237,15 @@ public final class MobileViewModel extends AndroidViewModel {
     }
 
     void disconnect() {
+        if (state.getValue().busy) return;
+        cancelPreview();
+        // Revoke local credentials before queueing network revocation; a slow or
+        // unreachable desktop must never delay local sign-out.
+        sessions.clear();
         submit(() -> {
-            sessions.clear();
+            Gateway session = gateway;
             try {
-                gateway.disconnect();
+                if (session != null) session.disconnect();
             } finally {
                 gateway = null;
             }
@@ -205,14 +265,15 @@ public final class MobileViewModel extends AndroidViewModel {
                 return;
             } catch (Gateway.Rejected failure) {
                 error = switch (failure.status) {
-                    case 401, 403 -> gateway == null ? R.string.bad_code : R.string.expired;
-                    case 404, 409 -> R.string.unavailable;
+                    case 401 -> gateway == null ? R.string.bad_code : R.string.expired;
+                    case 403, 404, 409 -> R.string.unavailable;
                     default -> failure.status >= 500 && gateway != null
                             ? R.string.no_reply : R.string.invalid_input;
                 };
-                if (failure.status == 401 || failure.status == 403) {
+                if (failure.status == 401) {
                     sessions.clear();
                     gateway = null;
+                    cancelPreview();
                 }
             } catch (IllegalArgumentException failure) {
                 error = R.string.bad_pairing;
@@ -235,6 +296,7 @@ public final class MobileViewModel extends AndroidViewModel {
         if (gateway != null && remaining == 0) {
             sessions.clear();
             gateway = null;
+            cancelPreview();
             page = PAIR;
             error = R.string.expired;
         }
@@ -257,6 +319,14 @@ public final class MobileViewModel extends AndroidViewModel {
     @Override
     protected void onCleared() {
         main.removeCallbacksAndMessages(null);
-        worker.shutdown();
+        synchronized (previewLock) {
+            cleared = true;
+            if (activePreview != null) {
+                activePreview.cancel();
+                activePreview = null;
+            }
+        }
+        worker.shutdownNow();
+        previews.shutdownNow();
     }
 }
