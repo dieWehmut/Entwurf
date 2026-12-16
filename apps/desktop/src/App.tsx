@@ -23,7 +23,12 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
   const page = history.pages[history.index];
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     window.innerWidth > 760 && localStorage.getItem("entwurf.task-sidebar.v1") !== "closed");
-  const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
+  const [snapshot, setSnapshotState] = useState<WorkspaceSnapshot | null>(null);
+  const snapshotRef = useRef<WorkspaceSnapshot | null>(null);
+  const updateSnapshot = (value: WorkspaceSnapshot | null) => {
+    snapshotRef.current = value;
+    setSnapshotState(value);
+  };
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [busy, setBusy] = useState<string | null>(client.available ? "连接本地工作区…" : null);
   const working = useRef(false);
@@ -49,7 +54,7 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
       if (!alive) return;
       if (caps.status === "fulfilled") setCapabilities(caps.value);
       else setError(errorMessage(caps.reason));
-      if (workspace.status === "fulfilled") { setSnapshot(workspace.value); if (workspace.value) setProjectFormOpen(false); }
+      if (workspace.status === "fulfilled") { updateSnapshot(workspace.value); if (workspace.value) setProjectFormOpen(false); }
       else if (!/no.*workspace|no saved project|no project is open|workspace.*not.*open|尚未|未打开/i.test(errorMessage(workspace.reason))) setError(errorMessage(workspace.reason));
       setBusy(null);
     });
@@ -100,17 +105,15 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
     try {
       const next = await action();
       if (next === undefined) return false;
-      if (next) setSnapshot(next);
+      if (next) updateSnapshot(next);
       const outcomeError = checkOutcome?.(next);
       if (outcomeError) { setError(outcomeError); return false; }
       success?.(); setNotice(`${label}完成`); return true;
     } catch (cause) {
       setError(errorMessage(cause));
       // Failed import/compile may still persist a rejection counter or validation report.
-      if (snapshot) {
-        try { setSnapshot(await client.call("workspace_snapshot", { taskId: snapshot.selected_task_id ?? undefined })); }
-        catch { /* Keep last snapshot and unsaved edits available; original error stays visible. */ }
-      }
+      try { updateSnapshot(await client.call("workspace_snapshot", { taskId: snapshotRef.current?.selected_task_id ?? undefined })); }
+      catch { /* Keep last snapshot and unsaved edits available; original error stays visible. */ }
       return false;
     } finally { working.current = false; setBusy(null); }
   };
@@ -128,10 +131,10 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
     }, () => setDraft(null));
   }
   useEffect(() => {
-    if (page !== "project" || !notice) return;
+    if (!notice) return;
     const timer = setTimeout(() => setNotice(null), 2800);
     return () => clearTimeout(timer);
-  }, [page, notice]);
+  }, [notice]);
   function openProject(create: boolean) {
     if (!create && client.projects) {
       if (window.innerWidth <= 760) setSidebarOpen(false);
@@ -218,7 +221,7 @@ export default function App({ client = nativeClient }: { client?: WorkspaceClien
             <button type="submit" className="primary-button" disabled={locked || !taskTitle.trim()}>创建任务</button>
           </form>
         </section>}
-        <NoteHome key={home.id} startBlank={home.fresh} client={client} snapshot={snapshot} onSnapshot={value => { setSnapshot(value); setActiveNodeId(null); }}
+        <NoteHome key={home.id} startBlank={home.fresh} client={client} snapshot={snapshot} onSnapshot={value => { updateSnapshot(value); setActiveNodeId(null); }}
           run={run} locked={locked} onTask={() => navigate("tasks")} />
       </div>}
       {page === "sources" && (snapshot ? <SourcesPage key={snapshot.project.id} onCreateTask={() => focusProjectField("task-title")} snapshot={snapshot} client={client} run={run} locked={locked} /> : <p className="empty-note">先在项目页打开项目。</p>)}
