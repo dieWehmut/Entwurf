@@ -14,7 +14,7 @@
 <section id="pairSection" hidden>
 <h2>连接网页应用</h2>
 <p>将允许 <code id="origin"></code> 在本机发起图片任务，并读取这些任务的图片。</p>
-<p>连接不会提交提示词。你仍需在项目中点击“开始生成”。</p>
+<p>连接不会提交提示词。你仍需在任务页点击“生成图片”“生成导图”“生成讲义”或“生成复习资料”；使用风格参考图时先点击“核对出图内容”。</p>
 <button id="pair" type="button">连接此网页</button>
 </section>
 <section aria-labelledby="providerTitle">
@@ -46,14 +46,21 @@ const origin = new URLSearchParams(location.search).get('origin');
 const status = document.querySelector('#status');
 let session, provider;
 async function request(path, body) {
-  if (!session) {
+  async function bootstrap() {
     const response = await fetch('/api/bootstrap');
     if (!response.ok) throw new Error('无法连接本机服务，请重试。');
     session = (await response.json()).session_token;
   }
-  const response = await fetch(path, {method: body ? 'POST' : 'GET', headers: {'X-Entwurf-Session': session, 'X-Entwurf-Client':'pairing-page', ...(body ? {'Content-Type':'application/json'} : {})}, ...(body ? {body:JSON.stringify(body)} : {})});
+  if (!session) await bootstrap();
+  const send = () => fetch(path, {method: body ? 'POST' : 'GET', headers: {'X-Entwurf-Session': session, 'X-Entwurf-Client':'pairing-page', ...(body ? {'Content-Type':'application/json'} : {})}, ...(body ? {body:JSON.stringify(body)} : {})});
+  let response = await send();
+  if (response.status === 401 && path !== '/api/bootstrap') {
+    session = null;
+    await bootstrap();
+    response = await send();
+  }
   const result = await response.json();
-  if (!response.ok) { const error = new Error(result.error || '连接失败，请重试。'); error.status = response.status; throw error; }
+  if (!response.ok) { const error = new Error(result.error === 'local session is required' ? '本机会话已更新，请重试。' : result.error || '连接失败，请重试。'); error.status = response.status; throw error; }
   return result;
 }
 function renderProvider() {
