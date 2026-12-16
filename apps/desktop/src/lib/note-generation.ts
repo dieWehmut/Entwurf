@@ -1,5 +1,6 @@
-import { automationReason, createAutomationService, getAutomationAccess, importAutomationImage, type AutomationRun, type AutomationService } from "./automation";
+import { AutomationHttpError, automationReason, createAutomationService, getAutomationAccess, importAutomationImage, type AutomationRun, type AutomationService } from "./automation";
 import type { StyleReference } from "./style-reference";
+import { digest } from "./web-original";
 import { emptyPageNotice, noteTextLimit, selectedText, type LibraryItem } from "./note-library";
 import { noteMaterial } from "./note-material";
 import { notePrompt } from "./note-styles";
@@ -103,7 +104,11 @@ async function follow(service: AutomationService, client: WorkspaceClient, ticke
   while (Date.now() < deadline) {
     if (!item) {
       try { item = await service.get(ticket.run); errors = 0; }
-      catch {
+      catch (cause) {
+        if (cause instanceof AutomationHttpError && cause.status === 404) {
+          hooks.pending(null);
+          throw new Error("没有找到这次生成请求，可能未被受理，请重新提交。");
+        }
         if (++errors >= 3) throw new Error("暂时无法获取进度，可以继续查看同一次生成。");
         await delay(800 * errors);
         continue;
@@ -115,12 +120,20 @@ async function follow(service: AutomationService, client: WorkspaceClient, ticke
     }
     if (item.phase === "awaiting_import" || item.phase === "completed") {
       hooks.progress({ message: steps.awaiting_import, phase: "awaiting_import" });
-      const snapshot = item.phase === "completed"
-        ? await client.call("workspace_snapshot", { taskId: ticket.task })
-        : await importAutomationImage(service, item, client);
-      if (snapshot.project.id !== ticket.project || !snapshot.project.generated_images?.some(image =>
-        image.task_id === ticket.task && image.run_id === ticket.run && image.base_version_id === ticket.version)) {
-        throw new Error("未在当前项目找到原图，请在任务中检查导入结果。");
+      let snapshot: WorkspaceSnapshot;
+      if (item.phase === "completed") {
+        snapshot = await client.call("workspace_snapshot", { taskId: ticket.task });
+        const stored = snapshot.project.id === ticket.project ? snapshot.project.generated_images?.find(image =>
+          image.task_id === ticket.task && image.run_id === ticket.run && image.base_version_id === ticket.version) : undefined;
+        if (!stored || !item.sha256 || stored.sha256 !== item.sha256 || stored.prompt_sha256 !== item.prompt_sha256 || stored.mime_type !== item.mime_type) {
+          throw new Error("未在当前项目找到与生成任务一致的原图，请在任务中检查导入结果。");
+        }
+        const bytes = new Uint8Array(await client.call("generated_image_bytes", { taskId: ticket.task, imageId: stored.id }));
+        if (bytes.byteLength !== stored.byte_len || await digest(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)) !== item.sha256) {
+          throw new Error("已保存原图的校验未通过，请在任务中检查导入结果。");
+        }
+      } else {
+        snapshot = await importAutomationImage(service, item, client);
       }
       hooks.pending(null);
       return { snapshot, run: ticket.run };
@@ -228,7 +241,8 @@ export async function submitNoteSheet(client: WorkspaceClient, target: NoteTarge
       ...(reference && { style_reference: reference }) });
   } catch (cause) {
     // The server can accept the request even if the first response never arrives.
-    if (cause instanceof Error && "status" in cause && typeof cause.status === "number" && cause.status >= 400 && cause.status < 500) {
+    // Timeouts and rate limits are ambiguous too: query the run before clearing pending.
+    if (cause instanceof AutomationHttpError && cause.status >= 400 && cause.status < 500 && cause.status !== 408 && cause.status !== 429) {
       hooks.pending(null);
       if (reference) throw new Error(webImageReason(cause.message));
       throw cause;

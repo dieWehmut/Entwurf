@@ -44,6 +44,8 @@ const reasonLabels: Record<string, string> = {
   provider_mismatch: "当前连接已变化，请重新连接 ChatGPT 网页的「图像」功能。",
   adapter_restarted: "连接程序已重启，请检查这次运行的状态。",
   cancelled: "观察已停止。",
+  extension_disconnected: "浏览器扩展尚未连接，请打开已登录的 ChatGPT 图像页并确认扩展已配对。",
+  external_generation_not_stopped: "已停止本机后续处理；网页中的生成可能仍在进行。请先检查 ChatGPT 页面。",
   resume_not_allowed: "尚未确认这次运行从未发送，请继续查询原运行。",
   resume_limit_reached: "这次运行已达到恢复次数上限。",
   run_identity_conflict: "恢复请求与原任务或提示不一致，已停止。",

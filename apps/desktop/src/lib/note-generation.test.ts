@@ -8,7 +8,10 @@ const input: NoteRequest = {
   instruction: "请突出细胞核", paths: [], styleId: noteStyles[0].id, custom: "墨绿色",
   sources: [{ id: "a", name: "细胞.md", taskTitle: "不应外发的标题", kind: "md", text: "细胞核保存遗传信息" }],
 };
-function environment(options: { busy?: boolean; lost?: boolean; swapped?: boolean; badVersion?: boolean; provider?: string; switchProvider?: boolean } = {}) {
+function environment(options: { busy?: boolean; lost?: boolean; swapped?: boolean; badVersion?: boolean; provider?: string; switchProvider?: boolean; tampered?: boolean } = {}) {
+  const imageBytes = new Uint8Array([1]);
+  const imageSha = "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a";
+  const promptSha = "a".repeat(64);
   const versioned = fixture();
   const task = versioned.selected_task_id!;
   const version = versioned.current_version!.id;
@@ -20,6 +23,7 @@ function environment(options: { busy?: boolean; lost?: boolean; swapped?: boolea
       case "ensure_note_project": case "create_task": return empty;
       case "import_note_text": return options.badVersion ? empty : versioned;
       case "workspace_snapshot": return versioned;
+      case "generated_image_bytes": return imageBytes;
       default: throw Error("Unexpected command " + name);
     }
   });
@@ -35,8 +39,10 @@ function environment(options: { busy?: boolean; lost?: boolean; swapped?: boolea
       if (options.lost) throw new Error("test lost reply");
     }
     const id = submitted.at(-1)?.run_id ?? url.split("/").pop()!;
-    versioned.project.generated_images = [{ task_id: task, run_id: id, base_version_id: version } as never];
-    return Response.json({ run_id: id, task_id: task, base_version_id: options.swapped ? "other" : version, phase: "completed" });
+    versioned.project.generated_images = [{ id: "img-1", task_id: task, run_id: id, base_version_id: version,
+      sha256: imageSha, prompt_sha256: promptSha, mime_type: options.tampered ? "image/jpeg" : "image/png", byte_len: imageBytes.byteLength } as never];
+    return Response.json({ run_id: id, task_id: task, base_version_id: options.swapped ? "other" : version, phase: "completed",
+      sha256: imageSha, prompt_sha256: promptSha, mime_type: "image/png" });
   });
   vi.stubGlobal("fetch", fetch);
   return { versioned, client, hooks, calls, submitted, task, version };
@@ -58,7 +64,7 @@ describe("one-click notes", () => {
   it("preflights before creating a project, sends only the selected material and saves the new revision", async () => {
     const { client, hooks, calls, submitted, version } = environment();
     const output = await generateNote(client, null, input, hooks);
-    expect(calls.mock.calls.map(args => args[0])).toEqual(["automation_access", "ensure_note_project", "create_task", "import_note_text", "workspace_snapshot"]);
+    expect(calls.mock.calls.map(args => args[0])).toEqual(["automation_access", "ensure_note_project", "create_task", "import_note_text", "workspace_snapshot", "generated_image_bytes"]);
     expect(submitted).toHaveLength(1);
     expect(submitted[0].prompt).toContain("细胞核保存遗传信息");
     expect(submitted[0].prompt).toContain("请突出细胞核");
@@ -97,5 +103,10 @@ describe("one-click notes", () => {
     const { client, hooks, submitted } = environment({ badVersion: true });
     await expect(generateNote(client, null, input, hooks)).rejects.toThrow(/笔记版本/);
     expect(submitted).toHaveLength(0);
+  });
+  it("rejects a stored image whose metadata does not match the completed run", async () => {
+    const { client, hooks, versioned } = environment({ tampered: true });
+    await expect(generateNote(client, versioned, { ...input, sources: [] }, hooks)).rejects.toThrow(/一致的原图/);
+    expect(hooks.pending).not.toHaveBeenLastCalledWith(null);
   });
 });

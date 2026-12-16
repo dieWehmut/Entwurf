@@ -79,7 +79,7 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
     }
     images.push({ ...meta, id: "image-" + posts.length, mime_type: "image/png", sha256: sha("A"), byte_len: 1,
       origin: "chatgpt_ui", stored_path: "image.png", width: 512, height: 768, created_at: new Date().toISOString() });
-    return Response.json({ ...meta, phase: "completed" });
+    return Response.json({ ...meta, phase: "completed", sha256: sha("A"), mime_type: "image/png" });
   }));
   let switchTask: (task: string) => void;
   function App() {
