@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { MAX_STYLE_REFERENCE_BYTES, RunExecutor } from '../executor.mjs';
+import { MAX_STYLE_REFERENCE_BYTES, RunExecutor, decodeStyleReference } from '../executor.mjs';
 
 const prompt = 'Generate a blue circle.';
 const request = { run_id: 'run-1', task_id: 'task-1', base_version_id: 'version-1', prompt,
@@ -319,6 +319,52 @@ test('style reference hashes must match decoded bytes and the forwarded run', as
   }
 });
 
+test('reference MIME types outside png, jpeg and webp are rejected by decode and start', async () => {
+  for (const mime_type of ['image/gif', 'text/plain', 'image/svg+xml', 'IMAGE/PNG']) {
+    const style_reference = { ...styleReference, mime_type };
+    await assert.rejects(decodeStyleReference(style_reference), /invalid_style_reference/);
+    const h = harness();
+    await assert.rejects(h.executor.start({ ...referenceRequest, style_reference }), /invalid_style_reference/);
+    assert.equal(h.actions.length, 0);
+    assert.equal(h.records.size, 0);
+  }
+});
+
+test('reference size is capped at 4 MiB after decoding, not only in base64 length', async () => {
+  assert.equal(MAX_STYLE_REFERENCE_BYTES, 4 * 1024 * 1024);
+  const maximal = Buffer.alloc(MAX_STYLE_REFERENCE_BYTES, 0x61);
+  const maximalDigest = createHash('sha256').update(maximal).digest('hex');
+  const decoded = await decodeStyleReference({ sha256: maximalDigest, mime_type: 'image/png',
+    base64: maximal.toString('base64') });
+  assert.equal(decoded.length, MAX_STYLE_REFERENCE_BYTES);
+  assert.equal(decoded[0], 0x61);
+  assert.equal(decoded[decoded.length - 1], 0x61);
+  for (const size of [MAX_STYLE_REFERENCE_BYTES + 1, MAX_STYLE_REFERENCE_BYTES + 3]) {
+    const oversized = Buffer.alloc(size, 0x61);
+    const digest = createHash('sha256').update(oversized).digest('hex');
+    const style_reference = { sha256: digest, mime_type: 'image/png', base64: oversized.toString('base64') };
+    await assert.rejects(decodeStyleReference(style_reference), /invalid_style_reference/);
+    const h = harness();
+    await assert.rejects(h.executor.start({ ...request, reference_sha256: digest, style_reference }),
+      /invalid_style_reference/);
+    assert.equal(h.actions.length, 0);
+    assert.equal(h.records.size, 0);
+  }
+});
+
+test('malformed and non-canonical base64 references are rejected before hashing or browser work', async () => {
+  // Empty, truncated, over-padded, non-zero trailing bits, whitespace, URL-safe and data-URI forms.
+  for (const base64 of ['', 'YQ', 'YQ=', 'YQ===', '====', 'YR==', 'AB==', 'AAB=', 'AA A', 'AA-A', '!!!!',
+    'data:image/png;base64,YQ==']) {
+    const style_reference = { ...styleReference, base64 };
+    await assert.rejects(decodeStyleReference(style_reference), /invalid_style_reference/);
+    const h = harness();
+    await assert.rejects(h.executor.start({ ...referenceRequest, style_reference }), /invalid_style_reference/);
+    assert.equal(h.actions.length, 0);
+    assert.equal(h.records.size, 0);
+  }
+});
+
 test('a reference request cannot submit until prepare echoes the reference hash', async () => {
   for (const prepared of [
     { target: 7, entry_url: 'https://chatgpt.com/images' },
@@ -346,6 +392,77 @@ test('duplicate runs cannot change or drop a style reference', async () => {
     style_reference: { ...styleReference, sha256: 'f'.repeat(64) } }), /reference_changed/);
   await assert.rejects(h.executor.start(request), /reference_changed/);
   assert.equal(h.actions.filter(action => action[0] === 'submit').length, 1);
+});
+
+test('replaying a reference run rejects mismatched digests before any browser action', async () => {
+  const h = harness();
+  h.executor.transport.prepare = async run => {
+    h.actions.push(['prepare', run.run_id]);
+    return { target: 7, entry_url: 'https://chatgpt.com/images', reference_sha256: referenceSha256 };
+  };
+  await h.executor.start(referenceRequest);
+  const otherBytes = Buffer.from('another-reference');
+  const otherSha256 = createHash('sha256').update(otherBytes).digest('hex');
+  await assert.rejects(h.executor.start({ ...referenceRequest, reference_sha256: 'f'.repeat(64) }),
+    /reference_hash_mismatch/);
+  await assert.rejects(h.executor.start({ ...referenceRequest, reference_sha256: otherSha256,
+    style_reference: { ...styleReference, sha256: otherSha256, base64: otherBytes.toString('base64') } }),
+  /reference_changed/);
+  await assert.rejects(h.executor.start({ ...referenceRequest,
+    style_reference: { ...styleReference, base64: otherBytes.toString('base64') } }), /reference_hash_mismatch/);
+  await assert.rejects(h.executor.start({ ...request, reference_sha256: referenceSha256 }),
+    /invalid_style_reference/);
+  assert.equal(h.actions.filter(action => action[0] === 'prepare').length, 1);
+  assert.equal(h.actions.filter(action => action[0] === 'submit').length, 1);
+  assert.equal(h.records.get('run-1').phase, 'submitted');
+  assert.equal(h.records.get('run-1').reference_sha256, referenceSha256);
+  // A text-only run cannot be replayed as a reference run.
+  const plain = harness();
+  await plain.executor.start(request);
+  await assert.rejects(plain.executor.start(referenceRequest), /reference_changed/);
+  assert.equal(plain.actions.filter(action => action[0] === 'prepare').length, 1);
+  assert.equal(plain.actions.filter(action => action[0] === 'submit').length, 1);
+});
+
+test('replaying the same reference start is idempotent across restarts and terminal phases', async () => {
+  const h = harness();
+  h.executor.transport.prepare = async run => {
+    h.actions.push(['prepare', run.run_id]);
+    return { target: 7, entry_url: 'https://chatgpt.com/images', reference_sha256: referenceSha256 };
+  };
+  const first = await h.executor.start(referenceRequest);
+  assert.equal(first.phase, 'submitted');
+  const events = h.events.length;
+  const replay = await h.executor.start(referenceRequest);
+  assert.equal(replay.phase, 'submitted');
+  assert.equal(replay.reference_sha256, referenceSha256);
+  assert.equal('style_reference' in replay, false);
+  assert.equal(h.executor.active, 'run-1');
+  assert.deepEqual(h.actions, [['prepare', 'run-1'], ['submit', 7]]);
+  assert.equal(h.events.length, events + 1);
+  assert.equal(h.events.at(-1).type, 'status');
+  assert.equal(h.events.at(-1).phase, 'generating');
+  const reopened = harness(h.records);
+  const restored = await reopened.executor.start(referenceRequest);
+  assert.equal(restored.phase, 'submitted');
+  assert.equal(restored.reference_sha256, referenceSha256);
+  assert.equal(reopened.actions.length, 0);
+  assert.equal(reopened.executor.active, 'run-1');
+  await h.executor.cancel('run-1');
+  const terminal = await h.executor.start(referenceRequest);
+  assert.equal(terminal.phase, 'cancelled');
+  assert.equal(terminal.reference_sha256, referenceSha256);
+  assert.equal(h.executor.active, null);
+  assert.equal(h.actions.filter(action => action[0] === 'prepare').length, 1);
+  assert.equal(h.actions.filter(action => action[0] === 'submit').length, 1);
+  // Replaying a crashed intent with the same reference never re-uploads or resubmits.
+  const crashed = harness(new Map([['run-1', { run_id: 'run-1', task_id: 'task-1', base_version_id: 'version-1',
+    prompt_sha256: request.prompt_sha256, reference_sha256: referenceSha256, phase: 'submit_intent' }]]));
+  const recovered = await crashed.executor.start(referenceRequest);
+  assert.equal(recovered.phase, 'submission_uncertain');
+  assert.equal(recovered.detail, 'executor_restarted');
+  assert.equal(recovered.reference_sha256, referenceSha256);
+  assert.equal(crashed.actions.length, 0);
 });
 
 test('normal runs persist no reference fields', async () => {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { JSDOM } from 'jsdom';
 import { ChatGptPage } from '../dom-adapter.mjs';
+import { MAX_STYLE_REFERENCE_BYTES } from '../executor.mjs';
 import { attachReference } from '../reference.mjs';
 
 const prompt = 'Generate a blue circle.';
@@ -119,6 +120,70 @@ test('a digest mismatch rejects the reference before any upload or send', async 
   assert.equal(changes, 0);
   assert.equal(input.files.length, 0);
   assert.equal(clicks(), 0);
+});
+
+test('unsupported reference MIME types are rejected before any upload or send', async () => {
+  for (const mime_type of ['image/gif', 'text/plain', 'image/svg+xml', 'IMAGE/PNG']) {
+    const { win, page, input, clicks } = fixture();
+    namedPreview(win, input);
+    let changes = 0;
+    input.addEventListener('change', () => changes++);
+    page.prepare({ run_id: 'r', prompt });
+    await assert.rejects(attachReference(page, request({ mime_type })), /invalid_style_reference/);
+    assert.equal(changes, 0);
+    assert.equal(input.files.length, 0);
+    assert.equal(page.run.attachment, undefined);
+    assert.equal(clicks(), 0);
+  }
+});
+
+test('references larger than 4 MiB after decoding are rejected before any upload', async () => {
+  assert.equal(MAX_STYLE_REFERENCE_BYTES, 4 * 1024 * 1024);
+  for (const size of [MAX_STYLE_REFERENCE_BYTES + 1, MAX_STYLE_REFERENCE_BYTES + 3]) {
+    const bytes = Buffer.alloc(size, 0x61);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const base64 = bytes.toString('base64');
+    const { win, page, input, clicks } = fixture();
+    namedPreview(win, input);
+    let changes = 0;
+    input.addEventListener('change', () => changes++);
+    page.prepare({ run_id: 'r', prompt });
+    await assert.rejects(attachReference(page, request({ base64, sha256 })), /invalid_style_reference/);
+    assert.equal(changes, 0);
+    assert.equal(input.files.length, 0);
+    assert.equal(page.run.attachment, undefined);
+    assert.equal(clicks(), 0);
+  }
+});
+
+test('a reference of exactly 4 MiB after decoding still binds and sends once', async () => {
+  const bytes = Buffer.alloc(MAX_STYLE_REFERENCE_BYTES, 0x61);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const { win, page, form, input, clicks } = fixture();
+  namedPreview(win, input);
+  page.prepare({ run_id: 'r', prompt });
+  assert.equal(await attachReference(page, request({ base64: bytes.toString('base64'), sha256 })), sha256);
+  assert.equal(form.querySelector('img').alt, `entwurf-${sha256.slice(0, 16)}.png`);
+  assert.deepEqual(await page.waitForSend('r'), { prepared: true, entry_url: 'https://chatgpt.com/images' });
+  assert.deepEqual(page.submit('r'), { submitted: true });
+  assert.equal(clicks(), 1);
+});
+
+test('malformed or non-canonical base64 references are rejected before any upload', async () => {
+  // Empty, truncated, over-padded, non-zero trailing bits, whitespace, URL-safe and data-URI forms.
+  for (const base64 of ['', 'YQ', 'YQ=', 'YQ===', '====', 'YR==', 'AB==', 'AAB=', 'AA A', 'AA-A', '!!!!',
+    'data:image/png;base64,YQ==']) {
+    const { win, page, input, clicks } = fixture();
+    namedPreview(win, input);
+    let changes = 0;
+    input.addEventListener('change', () => changes++);
+    page.prepare({ run_id: 'r', prompt });
+    await assert.rejects(attachReference(page, request({ base64 })), /invalid_style_reference/);
+    assert.equal(changes, 0);
+    assert.equal(input.files.length, 0);
+    assert.equal(page.run.attachment, undefined);
+    assert.equal(clicks(), 0);
+  }
 });
 
 test('extra files and unsupported upload fields block the reference', async () => {
