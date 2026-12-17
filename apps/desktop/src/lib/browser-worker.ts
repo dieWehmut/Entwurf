@@ -45,11 +45,18 @@ export function createBrowserWorker(store: BrowserStoreLike, loadCore: () => Pro
 
   async function restore(stored: StoredWorkspace) {
     const initial = loadedRevision < 0;
-    loadedRevision = stored.revision;
     const engine = wasm();
-    engine.browser_reset();
-    for (const [path, bytes] of stored.files) engine.browser_put_file(path, bytes);
+    try {
+      engine.browser_reset();
+      for (const [path, bytes] of stored.files) engine.browser_put_file(path, bytes);
+    } catch (error) {
+      // The VM is only partially rebuilt. Force the next request to restore
+      // again rather than diffing against a baseline this VM never held.
+      loadedRevision = -1;
+      throw error;
+    }
     persistedFiles = new Map(stored.files);
+    loadedRevision = stored.revision;
     const storedActive = stored.active ? { ...stored.active } : null;
     // Each tab keeps its own project. The persisted selection is only a startup
     // default, never authority to redirect another tab's create_task command.

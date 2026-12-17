@@ -200,6 +200,50 @@ describe("browser worker persistence", () => {
     expect(core.files.get("/projects/p/project.json")).toEqual(encode("old"));
   });
 
+  it("restores again instead of committing bogus deletions when rebuilding files fails", async () => {
+    const store = new MemoryStore();
+    store.revision = 1;
+    store.files.set("/projects/p/project.json", encode("old"));
+    store.files.set("/keep", encode("keep"));
+    store.active = { root: "/projects/p", taskId: "a" };
+    const core = new FakeCore();
+    core.onCall = (command, args) => core.loadOk(command, args);
+    const put = core.browser_put_file.bind(core);
+    let failRestore = false;
+    let puts = 0;
+    core.browser_put_file = (path, bytes) => {
+      if (failRestore && ++puts >= 2) throw new Error("memory exhausted");
+      put(path, bytes);
+    };
+    const worker = createBrowserWorker(store, async () => core, () => {});
+
+    await expect(worker.execute({ id: 1, type: "call", command: "noop" })).resolves.toBeNull();
+    expect(store.reads).toBe(1);
+
+    store.revision = 2;
+    store.files.set("/projects/p/project.json", encode("updated"));
+    store.files.set("/keep", encode("updated-keep"));
+    store.files.set("/extra", encode("extra"));
+    failRestore = true;
+    puts = 0;
+
+    await expect(worker.execute({ id: 2, type: "call", command: "noop" })).rejects.toThrow("memory exhausted");
+    expect(store.commits).toHaveLength(0);
+    expect(store.revision).toBe(2);
+    expect(store.files.get("/keep")).toEqual(encode("updated-keep"));
+    expect(store.files.get("/extra")).toEqual(encode("extra"));
+
+    failRestore = false;
+    await expect(worker.execute({ id: 3, type: "call", command: "noop" })).resolves.toBeNull();
+    expect(store.reads).toBe(3);
+    expect(store.commits).toHaveLength(0);
+    expect(store.files.get("/keep")).toEqual(encode("updated-keep"));
+    expect(store.files.has("/projects/p/project.json")).toBe(true);
+    expect(core.files.get("/keep")).toEqual(encode("updated-keep"));
+    expect(core.files.get("/projects/p/project.json")).toEqual(encode("updated"));
+    expect(core.files.get("/extra")).toEqual(encode("extra"));
+  });
+
   it("commits only changed and deleted paths and checks revisions with meta only", async () => {
     const store = new MemoryStore();
     store.revision = 3;

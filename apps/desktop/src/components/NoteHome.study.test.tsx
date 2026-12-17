@@ -7,7 +7,7 @@ import { fixture } from "../../tests/protocol-fixture";
 import type { Run } from "../App";
 import type { WorkspaceClient } from "../lib/workspace";
 import type { GeneratedImage } from "../lib/types";
-import { noteDraftKey, readNoteDraft } from "../lib/note-draft";
+import { noteDraftKey, readNoteDraft, saveNoteDraft } from "../lib/note-draft";
 import { NoteHome } from "./NoteHome";
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -25,7 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); });
 
-function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGenerating?: boolean; deferFirst?: boolean; provider?: string; capable?: boolean; missingText?: boolean } = {}) {
+function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGenerating?: boolean; deferFirst?: boolean; provider?: string; capable?: boolean; missingText?: boolean; startBlank?: boolean } = {}) {
   const snapshot = fixture();
   const posts: Request[] = [], calls: string[] = [], snapshots: unknown[] = [];
   const images: GeneratedImage[] = [];
@@ -99,7 +99,7 @@ function start(options: { failSecond?: boolean; pauseSecond?: boolean; firstGene
       runs.push(task);
       return task;
     };
-    return <NoteHome client={client} snapshot={state} onSnapshot={value => { snapshots.push(value); setState(value); }} locked={locked} run={run} onTask={vi.fn()}/>;
+    return <NoteHome client={client} snapshot={state} onSnapshot={value => { snapshots.push(value); setState(value); }} locked={locked} run={run} onTask={vi.fn()} startBlank={options.startBlank}/>;
   }
   const view = render(<App/>);
   return { posts, calls, snapshots, runs, view, retained, reopen: () => render(<App/>), releaseFirst: () => openFirst(), switchTask: (id: string) => act(() => switchTask(id)) };
@@ -195,6 +195,21 @@ it("restores an in-progress note draft with its format and page count after reop
   expect(button("课堂讲义")).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByLabelText("笔记内容")).toHaveValue("本地验证：月相");
   expect(count()).toHaveValue("6");
+  expect(posts).toHaveLength(0);
+});
+
+it("keeps a stored draft when opened as a fresh blank note until the first edit", () => {
+  const target = { project: "project-1", task: "task-1" };
+  const saved = { instruction: "已保存的草稿", format: "handout" as const, custom: "", customCount: 5 };
+  expect(saveNoteDraft(target, saved)).toBe(true);
+  const { posts } = start({ startBlank: true });
+  expect(screen.getByLabelText("笔记内容")).toHaveValue("");
+  expect(button("图解笔记")).toHaveAttribute("aria-pressed", "true");
+  expect(readNoteDraft(target)).toEqual(saved);
+  expect(posts).toHaveLength(0);
+
+  fireEvent.change(screen.getByLabelText("笔记内容"), { target: { value: "新的笔记" } });
+  expect(readNoteDraft(target)).toEqual({ instruction: "新的笔记", format: "note", custom: "", customCount: null });
   expect(posts).toHaveLength(0);
 });
 

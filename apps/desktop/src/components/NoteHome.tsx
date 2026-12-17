@@ -125,8 +125,13 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
     setLoadedSlot(draftSlot);
   }, [draftSlot, draftTarget, loadedSlot]);
   const draftReady = loadedSlot === draftSlot;
+  const edited = useRef(!startBlank);
+  const touch = useCallback(() => { edited.current = true; }, []);
   useEffect(() => {
     if (!draftReady || !draftTarget) return;
+    // A fresh note starts blank without adopting the stored draft; leave that
+    // stored draft untouched until the owner edits this composer.
+    if (!edited.current) return;
     if (saveNoteDraft(draftTarget, { instruction, format, custom, customCount }) && migratedFrom.current) {
       clearNoteDraft(migratedFrom.current);
       migratedFrom.current = null;
@@ -259,7 +264,7 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
     </header>
     <div className="study-formats" role="group" aria-label="选择笔记形式">
       {formats.map(({ id, icon: Icon }) => <button key={id} type="button" aria-pressed={format === id}
-        disabled={disabled} onClick={() => { setFormat(id); setCustomCount(null); text.current?.focus(); }}>
+        disabled={disabled} onClick={() => { touch(); setFormat(id); setCustomCount(null); text.current?.focus(); }}>
         <Icon size={16}/>{studyLabels[id]}
       </button>)}
     </div>
@@ -281,11 +286,11 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
       </div>}
       <textarea id="note-text" ref={text} rows={1} aria-label="笔记内容" autoComplete="off" placeholder={attachments ? "补充本次要讲清楚的重点，或直接生成…" :
           book ? "输入课题，或添加多份 PDF，按页整理学习内容…" : format === "mind-map" ? "输入中心主题，或添加资料梳理知识脉络…" : "输入主题、粘贴内容，或从资料库挑选…"} value={instruction}
-        disabled={disabled} onChange={e => setInstruction(e.target.value)}
+        disabled={disabled} onChange={e => { touch(); setInstruction(e.target.value); }}
         onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}/>
       {custom.trim() && <div className="note-custom-preview">
         <span title={custom}>{custom.trim()}</span>
-        <button type="button" aria-label="清除自定义风格" disabled={disabled} onClick={() => setCustom("")}><X size={14}/></button>
+        <button type="button" aria-label="清除自定义风格" disabled={disabled} onClick={() => { touch(); setCustom(""); }}><X size={14}/></button>
       </div>}
       <div className="note-actions">
         <div className="note-more" ref={more} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setMenu(false); }}>
@@ -305,9 +310,9 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
           <Library size={17}/><span>资料库</span>
           {library.length > 0 && <small>{library.length}</small>}
         </button>
-        <NoteStyleMenu styleId={styleId} custom={custom} disabled={disabled} onChange={(id, extra) => { setStyleId(id); setCustom(extra); localStorage.setItem(styleKey, id); }}/>
+        <NoteStyleMenu styleId={styleId} custom={custom} disabled={disabled} onChange={(id, extra) => { touch(); setStyleId(id); setCustom(extra); localStorage.setItem(styleKey, id); }}/>
         {book && <label className="study-count" title="生成页数">
-          <select aria-label="生成页数" value={count} disabled={disabled} onChange={event => setCustomCount(Number(event.target.value))}>
+          <select aria-label="生成页数" value={count} disabled={disabled} onChange={event => { touch(); setCustomCount(Number(event.target.value)); }}>
             {Array.from({ length: 15 }, (_, index) => <option key={index} value={index + 2}>{index + 2} 页</option>)}
           </select>
         </label>}
@@ -327,7 +332,7 @@ export function NoteHome({ startBlank, client, snapshot, onSnapshot, run, locked
             title="复制本页要求到常用浏览器，生成后再导入下载的原图">从网页逐页导入</button></>
         : examples.map(({ icon: Icon, label, prompt }) =>
           <button type="button" key={label} title={prompt} disabled={disabled} onClick={() => {
-            setInstruction(prompt); text.current?.focus();
+            touch(); setInstruction(prompt); text.current?.focus();
           }}><Icon size={15}/>{label}</button>)}
     </div>}
     {parked && !progress && !ready && <div className="note-recovery">

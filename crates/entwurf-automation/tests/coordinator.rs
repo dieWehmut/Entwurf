@@ -2634,3 +2634,112 @@ async fn artifact_delivery_prunes_oldest_finished_images_to_the_storage_cap() {
         .sum();
     assert!(total <= entwurf_automation::MAX_IMAGE_STORAGE_BYTES);
 }
+
+#[tokio::test]
+async fn artifact_delivery_never_prunes_older_cancelled_originals() {
+    let database = json!({
+        "schema_version": 2,
+        "provider": "browser",
+        "extension_token": "fixture-browser-token",
+        "native_token": "fixture-native-token",
+        "access": [],
+        "runs": {
+            "run-cancelled": stored_run("run-cancelled", "cancelled"),
+            "run-old": stored_run("run-old", "completed"),
+            "run-mid": stored_run("run-mid", "completed")
+        }
+    });
+    let f = Fixture::with_database(Some(database)).await;
+    let images = f.dir.path().join("images");
+    let timestamp = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for (index, id) in ["run-cancelled", "run-old", "run-mid"].into_iter().enumerate() {
+        let path = images.join(format!("{id}.image"));
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(100 * 1024 * 1024).unwrap();
+        file.set_modified(timestamp + Duration::from_secs(index as u64 * 10))
+            .unwrap();
+    }
+    let mut socket = f.ready().await;
+    assert_eq!(
+        f.http("POST", "/api/automation/runs", &f.token, start_request())
+            .await
+            .0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(read(&mut socket).await["type"], "start");
+    generating(&mut socket).await;
+    f.phase("generating").await;
+    let (bytes, _, message) = image();
+    socket
+        .send(Message::Text(message.to_string().into()))
+        .await
+        .unwrap();
+    f.phase("awaiting_import").await;
+    // A cancelled original remains readable even when it is the oldest and
+    // the completed image that must be evicted instead is newer.
+    assert!(images.join("run-cancelled.image").exists());
+    assert!(!images.join("run-old.image").exists());
+    assert!(images.join("run-mid.image").exists());
+    assert_eq!(std::fs::read(images.join("run-1.image")).unwrap(), bytes);
+}
+
+#[tokio::test]
+async fn failed_artifact_write_preserves_retained_images() {
+    let database = json!({
+        "schema_version": 2,
+        "provider": "browser",
+        "extension_token": "fixture-browser-token",
+        "native_token": "fixture-native-token",
+        "access": [],
+        "runs": {
+            "run-old": stored_run("run-old", "completed"),
+            "run-mid": stored_run("run-mid", "completed"),
+            "run-new": stored_run("run-new", "completed")
+        }
+    });
+    let f = Fixture::with_database(Some(database)).await;
+    let images = f.dir.path().join("images");
+    let timestamp = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for (index, id) in ["run-old", "run-mid", "run-new"].into_iter().enumerate() {
+        let path = images.join(format!("{id}.image"));
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(100 * 1024 * 1024).unwrap();
+        file.set_modified(timestamp + Duration::from_secs(index as u64 * 10))
+            .unwrap();
+    }
+    // A directory at the destination makes the atomic rename fail.
+    std::fs::create_dir(images.join("run-1.image")).unwrap();
+    let mut socket = f.ready().await;
+    assert_eq!(
+        f.http("POST", "/api/automation/runs", &f.token, start_request())
+            .await
+            .0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(read(&mut socket).await["type"], "start");
+    generating(&mut socket).await;
+    f.phase("generating").await;
+    let (_, _, message) = image();
+    socket
+        .send(Message::Text(message.to_string().into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        read(&mut socket).await,
+        json!({"type":"error","code":"automation_storage_failed"})
+    );
+    // The write failed before any pruning, so every earlier original survives.
+    for id in ["run-old", "run-mid", "run-new"] {
+        let path = images.join(format!("{id}.image"));
+        assert!(path.exists(), "{id} was evicted before the failed write");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            100 * 1024 * 1024
+        );
+    }
+    assert!(images.join("run-1.image").is_dir());
+    assert_eq!(std::fs::read_dir(&images).unwrap().count(), 4);
+    // The failed storage session closed without committing the artifact.
+    let view = f.phase("paused").await;
+    assert!(view["sha256"].is_null());
+}

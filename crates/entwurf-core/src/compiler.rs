@@ -442,12 +442,23 @@ fn inspect_output_directory(output_dir: &Path) -> Result<OutputInspection> {
     if !fs::exists(output_dir) {
         return Ok(OutputInspection::default());
     }
-    let mut entries =
+    let entries =
         fs::read_dir(output_dir).map_err(|error| EntwurfError::read(output_dir, error))?;
-    match entries.next() {
-        None => return Ok(OutputInspection::default()),
-        Some(Err(error)) => return Err(EntwurfError::read(output_dir, error)),
-        Some(Ok(_)) => {}
+    let mut existing_tool_files = Vec::new();
+    let mut empty = true;
+    for entry in entries {
+        let entry = entry.map_err(|error| EntwurfError::read(output_dir, error))?;
+        empty = false;
+        let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+        let name = entry.file_name();
+        if let (true, Some(name)) = (is_file, name.to_str()) {
+            if is_tool_output_name(name) {
+                existing_tool_files.push(name.to_owned());
+            }
+        }
+    }
+    if empty {
+        return Ok(OutputInspection::default());
     }
     let manifest_path = output_dir.join("manifest.json");
     let manifest_files = match fs::read(&manifest_path) {
@@ -462,8 +473,15 @@ fn inspect_output_directory(output_dir: &Path) -> Result<OutputInspection> {
         Ok(Some(_))
     );
     if had_manifest || has_project {
+        // A project mirror can accept a directory whose previous export has no
+        // parseable manifest. In that case only strict tool-output names are
+        // cleanup candidates; user files are never touched.
+        let recorded_files = match manifest_files {
+            Some(files) => files,
+            None => existing_tool_files,
+        };
         return Ok(OutputInspection {
-            recorded_files: manifest_files.unwrap_or_default(),
+            recorded_files,
             had_manifest,
         });
     }

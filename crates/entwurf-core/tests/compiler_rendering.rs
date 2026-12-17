@@ -3,6 +3,8 @@ use entwurf_core::{
     ingest::{ingest_paths, IngestOptions},
     ir::*,
     layout::{layout, LayoutOptions},
+    project::Project,
+    storage::{save_project, ProjectPaths},
 };
 use std::{fs, path::PathBuf};
 fn fixture() -> KnowledgeIr {
@@ -182,6 +184,37 @@ fn content_preserving_pagination_respects_budget() {
     assert!(!dir.path().join("page-02.svg").exists());
     assert!(!dir.path().join("preview-02.png").exists());
     assert!(dir.path().join("user-note.txt").exists());
+}
+
+#[test]
+fn mirror_accepted_output_removes_stale_tool_pages_without_a_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ProjectPaths::new(dir.path());
+    save_project(&paths, &Project::new("Mirror export")).unwrap();
+    for (name, bytes) in [
+        ("page-01.svg", b"stale".as_slice()),
+        ("page-02.svg", b"stale".as_slice()),
+        ("preview-01.png", b"stale".as_slice()),
+        ("preview-02.png", b"stale".as_slice()),
+        ("user-note.txt", b"keep".as_slice()),
+        ("page-draft.svg", b"keep".as_slice()),
+        ("preview-notes.png", b"keep".as_slice()),
+    ] {
+        fs::write(dir.path().join(name), bytes).unwrap();
+    }
+    let mut options = CompileOptions::new(dir.path());
+    options.raster_dpi = 72.0;
+    let artifacts = compile(&fixture(), &StyleSpec::default(), &options).unwrap();
+    assert_eq!(artifacts.page_count, 1);
+    assert!(dir.path().join("manifest.json").exists());
+    assert!(dir.path().join("page-01.svg").exists());
+    assert!(dir.path().join("preview-01.png").exists());
+    assert!(!dir.path().join("page-02.svg").exists());
+    assert!(!dir.path().join("preview-02.png").exists());
+    for name in ["user-note.txt", "page-draft.svg", "preview-notes.png"] {
+        assert_eq!(fs::read(dir.path().join(name)).unwrap(), b"keep", "{name}");
+    }
+    assert!(paths.project_file().exists());
 }
 #[test]
 #[ignore = "requires ENTWURF_PDFIUM_DIR pointing to pinned PDFium 7881"]

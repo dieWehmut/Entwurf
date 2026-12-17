@@ -414,7 +414,7 @@ fn diagnostic_name(value: Option<&Value>) -> Option<String> {
         })
         .map(str::to_owned)
 }
-fn prune_images(directory: &std::path::Path, database: &Database, incoming: u64) {
+fn prune_images(directory: &std::path::Path, database: &Database) {
     let images = directory.join("images");
     let Ok(entries) = fs::read_dir(&images) else {
         return;
@@ -440,19 +440,21 @@ fn prune_images(directory: &std::path::Path, database: &Database, incoming: u64)
         let Some(run) = database.runs.get(run_id) else {
             continue;
         };
-        // Active, failed, or unknown runs never lose their retained bytes.
-        if !matches!(run.view.phase.as_str(), "completed" | "cancelled") {
+        // Only completed runs can lose retained bytes. Active, cancelled,
+        // failed, or unknown runs stay readable (cancelled originals are
+        // promised readable by the UI and tests).
+        if run.view.phase != "completed" {
             continue;
         }
         let modified = metadata.modified().unwrap_or(std::time::UNIX_EPOCH);
         candidates.push((modified, run_id.to_owned(), path, size));
     }
-    if total.saturating_add(incoming) <= MAX_IMAGE_STORAGE_BYTES {
+    if total <= MAX_IMAGE_STORAGE_BYTES {
         return;
     }
     candidates.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
     for (_, _, path, size) in candidates {
-        if total.saturating_add(incoming) <= MAX_IMAGE_STORAGE_BYTES {
+        if total <= MAX_IMAGE_STORAGE_BYTES {
             break;
         }
         if fs::remove_file(&path).is_ok() {
@@ -647,11 +649,13 @@ fn apply_extension(state: &AutomationState, peer_id: &str, value: Value) -> Resu
     ) {
         return Err(AutomationError("artifact_not_expected"));
     }
-    prune_images(&state.0.directory, &database, bytes.len() as u64);
+    // Publish the new original before evicting anything: a failed write must
+    // never cost the owner earlier retained images.
     atomic_write(
         &state.0.directory.join("images").join(format!("{id}.image")),
         &bytes,
     )?;
+    prune_images(&state.0.directory, &database);
     let r = database.runs.get_mut(id).unwrap();
     r.view.sha256 = Some(digest);
     r.view.mime_type = Some(mime.into());
