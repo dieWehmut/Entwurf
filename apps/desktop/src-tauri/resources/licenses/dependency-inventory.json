@@ -19,7 +19,7 @@
   ],
   "input_hash_normalization": "UTF-8, CRLF normalized to LF for identical Windows and Unix checkouts",
   "inputs": {
-    "Cargo.lock": "459dde7e4160c1bd334f33d26af302e9e41810f7515646ff02e13ce216bdb9ff",
+    "Cargo.lock": "f0725c1b7dc74bfaa0b2e486d1346de61cb32549d076606cd88f7aa9696a37c0",
     "apps/desktop/pnpm-lock.yaml": "5dddc9929866e3f8de0ccd126a56aa752575983b7c91ddc3a3eb340159c8dedd",
     "apps/desktop/src-tauri/resources/gpt-bridge/Entwurf.Bridge.deps.json": "b0066fd86012d9da7f7a817c4ab8c555ba70b1f0f1cad5721348d5063699a0b2"
   },
